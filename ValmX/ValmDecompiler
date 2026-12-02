@@ -697,16 +697,29 @@ local function IsSimpleInlineExpression(Expression)
     if Expression == "nil" or Expression == "true" or Expression == "false" or Expression == "..." then
         return true
     end
-    if Expression:match("^[%a_][%w_]*(%.[%a_][%w_]*)*$") then
+    local FirstCharacter = Expression:sub(1, 1)
+    if FirstCharacter:match("[%a_]") then
+        local Position = 1
+        while Position <= #Expression do
+            local Character = Expression:sub(Position, Position)
+            if Character == "." then
+                Position = Position + 1
+                local NextCharacter = Expression:sub(Position, Position)
+                if not NextCharacter:match("[%a_]") then
+                    return false
+                end
+            elseif Character:match("[%w_]") then
+                Position = Position + 1
+            else
+                return false
+            end
+        end
         return true
     end
     if Expression:match("^%-?%d+%.?%d*$") or Expression:match("^%-?%d+%.?%d*[eE][%+%-]?%d+$") then
         return true
     end
-    if Expression:sub(1, 1) == string.char(34) and Expression:sub(-1) == string.char(34) then
-        return true
-    end
-    return false
+    return Expression:sub(1, 1) == string.char(34) and Expression:sub(-1) == string.char(34)
 end
 local function ParseSimpleAssignment(Line)
     local Indent, Name, Expression = Line:match("^(%s*)([%a_][%w_]*)%s*=%s*(.-)%s*$")
@@ -715,24 +728,14 @@ local function ParseSimpleAssignment(Line)
     end
     return Indent, Name, Expression
 end
-local function OptimizeSource(OutputLines)
-    local DeclarationNames = {}
+local function OptimizeSource(DeclarationNames, SourceLines)
     local DeclaredNames = {}
     local Body = {}
-    local ReadingDeclarations = true
-    for _, Line in ipairs(OutputLines) do
-        if ReadingDeclarations and Line:match("^local%s+") then
-            local DeclarationText = Line:match("^local%s+(.+)$")
-            for Name in DeclarationText:gmatch("[%a_][%w_]*") do
-                if not DeclaredNames[Name] then
-                    DeclaredNames[Name] = true
-                    DeclarationNames[#DeclarationNames + 1] = Name
-                end
-            end
-        else
-            ReadingDeclarations = false
-            Body[#Body + 1] = Line
-        end
+    for _, Name in ipairs(DeclarationNames) do
+        DeclaredNames[Name] = true
+    end
+    for _, Line in ipairs(SourceLines) do
+        Body[#Body + 1] = Line
     end
     local Index = 1
     while Index <= #Body do
@@ -747,7 +750,7 @@ local function OptimizeSource(OutputLines)
                 if CandidateIndent ~= Indent then
                     break
                 end
-                local CandidateAssignmentIndent, CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine)
+                local CandidateIndentValue, CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine)
                 local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
                 local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
                 if CurrentCount > 0 then
@@ -1718,23 +1721,10 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
     if #TopDeclarations + Proto.NumParams > 190 then
         return nil, "Function uses too many simultaneously live local registers for safe source reconstruction"
     end
-    local OutputLines = {}
-    if #TopDeclarations > 0 then
-        for StartIndex = 1, #TopDeclarations, 100 do
-            local DeclarationGroup = {}
-            for Index = StartIndex, math.min(StartIndex + 99, #TopDeclarations) do
-                DeclarationGroup[#DeclarationGroup + 1] = TopDeclarations[Index]
-            end
-            OutputLines[#OutputLines + 1] = "local " .. table.concat(DeclarationGroup, ", ")
-        end
-    end
-    for _, Line in ipairs(Lines) do
-        OutputLines[#OutputLines + 1] = Line
-    end
-    if not HasReturn and #OutputLines == 0 then
+    if #Lines == 0 then
         return ""
     end
-    return OptimizeSource(OutputLines)
+    return OptimizeSource(TopDeclarations, Lines)
 end
 local function DisassembleParsed(Parsed, SelectedProto)
     local Lines = {
