@@ -1032,6 +1032,7 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         end
         return Name
     end
+    local GetUniqueName, InferRegisterName
     local function WriteReg(Register, Expression, PC, KnownValue, IsKnown, ExpressionValue)
         local WasDeclared = Declared[Register] == true
         local Name = DeclareRegister(Register, PC)
@@ -1154,7 +1155,7 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         end
         return Base .. "[" .. Quote(Property) .. "]"
     end
-    local function GetUniqueName(Base)
+    GetUniqueName = function(Base)
         local Name = Base
         local Suffix = 2
         while UsedNames[Name] do
@@ -1164,7 +1165,7 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         UsedNames[Name] = true
         return Name
     end
-    local function InferRegisterName(Expression)
+    InferRegisterName = function(Expression)
         local ServiceName = Expression:match('GetService%("([^"]+)"%)')
         if ServiceName then
             return PascalCase(ServiceName)
@@ -2022,7 +2023,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.20",
+    Version = "0.3.0-beta.21",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
