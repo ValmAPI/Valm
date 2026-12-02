@@ -1075,10 +1075,34 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         return Name
     end
     local GetUniqueName, InferRegisterName
+    local GenericRegisterBases = {Text = true, String = true, Value = true, Name = true, Constant = true, Local = true}
+    local function GetStringAcronym(Expression)
+        local StringValue = Expression:match('^"([%w]+)"$')
+        if not StringValue or #StringValue < 12 or not StringValue:match("^[A-Z]") then
+            return nil
+        end
+        local NumericSuffix = StringValue:match("(%d+)$") or ""
+        if NumericSuffix ~= "" then
+            StringValue = StringValue:sub(1, #StringValue - #NumericSuffix)
+        end
+        local Words = {}
+        for Word in StringValue:gmatch("[A-Z][a-z0-9]*") do
+            Words[#Words + 1] = Word
+        end
+        if #Words < 3 or table.concat(Words) ~= StringValue then
+            return nil
+        end
+        local Initials = {}
+        for _, Word in ipairs(Words) do
+            Initials[#Initials + 1] = Word:sub(1, 1):upper()
+        end
+        return table.concat(Initials) .. NumericSuffix
+    end
     local function WriteReg(Register, Expression, PC, KnownValue, IsKnown, ExpressionValue)
         local WasDeclared = Declared[Register] == true
         local Name = DeclareRegister(Register, PC)
-        if not WasDeclared and Name:match("^Local%d+$") then
+        local GenericBase = Name:match("^([%a_]+)%d*$")
+        if not WasDeclared and (Name:match("^Local%d+$") or GenericRegisterBases[GenericBase]) then
             local SuggestedName = InferRegisterName(Expression)
             if SuggestedName then
                 UsedNames[Name] = nil
@@ -1208,6 +1232,10 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         return Name
     end
     InferRegisterName = function(Expression)
+        local StringShortcut = GetStringAcronym(Expression)
+        if StringShortcut then
+            return StringShortcut
+        end
         local ServiceName = Expression:match('GetService%("([^"]+)"%)')
         if ServiceName then
             return PascalCase(ServiceName)
@@ -1362,23 +1390,36 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
                     end
                 end
             end
-        elseif Name == "FORNPREP" then
-            for CandidateIndex = InstructionIndex + 1, #Instructions do
-                local Candidate = Instructions[CandidateIndex]
-                if Candidate.Name == "FORNLOOP" and Candidate.A == Instruction.A then
-                    ForLoopStarts[InstructionIndex] = {LoopIndex = CandidateIndex, Kind = "Numeric"}
-                    ForLoopEnds[CandidateIndex] = true
-                    break
+        elseif Name == "FORNPREP" or Name == "FORGPREP" or Name == "FORGPREP_INEXT" or Name == "FORGPREP_NEXT" then
+            local IsNumeric = Name == "FORNPREP"
+            local ExpectedEndName = IsNumeric and "FORNLOOP" or "FORGLOOP"
+            local PrepTarget = GetTargetIndex(Instruction)
+            local DirectEndIndex = IsNumeric and (PrepTarget - 1) or PrepTarget
+            local DirectEnd = Instructions[DirectEndIndex]
+            local MatchedEndIndex = nil
+            if DirectEnd
+                and DirectEnd.Name == ExpectedEndName
+                and DirectEnd.A == Instruction.A
+                and GetTargetIndex(DirectEnd) == InstructionIndex + 1 then
+                MatchedEndIndex = DirectEndIndex
+            else
+                for CandidateIndex = InstructionIndex + 1, #Instructions do
+                    local Candidate = Instructions[CandidateIndex]
+                    if Candidate.Name == ExpectedEndName
+                        and Candidate.A == Instruction.A
+                        and GetTargetIndex(Candidate) == InstructionIndex + 1 then
+                        MatchedEndIndex = CandidateIndex
+                        break
+                    end
                 end
             end
-        elseif Name == "FORGPREP" or Name == "FORGPREP_INEXT" or Name == "FORGPREP_NEXT" then
-            for CandidateIndex = InstructionIndex + 1, #Instructions do
-                local Candidate = Instructions[CandidateIndex]
-                if Candidate.Name == "FORGLOOP" and Candidate.A == Instruction.A then
-                    ForLoopStarts[InstructionIndex] = {LoopIndex = CandidateIndex, Kind = "Generic", VariableCount = (Candidate.Aux or 2) % 256}
-                    ForLoopEnds[CandidateIndex] = true
-                    break
+            if MatchedEndIndex then
+                local LoopData = {LoopIndex = MatchedEndIndex, Kind = IsNumeric and "Numeric" or "Generic"}
+                if not IsNumeric then
+                    LoopData.VariableCount = (Instructions[MatchedEndIndex].Aux or 2) % 256
                 end
+                ForLoopStarts[InstructionIndex] = LoopData
+                ForLoopEnds[MatchedEndIndex] = true
             end
         end
     end
@@ -1448,11 +1489,21 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
             continue
         end
         if ForLoopEnds[InstructionIndex] then
-            if #Blocks == 0 or Blocks[#Blocks].Kind ~= "For" then
-                return nil, "For-loop end could not be matched"
+            local MatchingBlockIndex = nil
+            for BlockIndex = #Blocks, 1, -1 do
+                local CandidateBlock = Blocks[BlockIndex]
+                if CandidateBlock.Kind == "For" and CandidateBlock.EndIndex == InstructionIndex then
+                    MatchingBlockIndex = BlockIndex
+                    break
+                end
             end
-            local ForBlock = table.remove(Blocks)
-            CloseBlock(ForBlock)
+            if not MatchingBlockIndex then
+                return nil, "For-loop end could not be matched at instruction " .. tostring(InstructionIndex)
+            end
+            while #Blocks > MatchingBlockIndex do
+                CloseBlock(table.remove(Blocks))
+            end
+            CloseBlock(table.remove(Blocks))
             InstructionIndex = InstructionIndex + 1
             continue
         end
@@ -2065,7 +2116,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.23",
+    Version = "0.3.0-beta.24",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
