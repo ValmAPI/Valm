@@ -334,6 +334,19 @@ local function LoadD()
     return VApi
 end
 local function VDecomp(ScriptInstance)
+    if typeof(ScriptInstance) == "Instance" then
+        local IsNormalScript = false
+        local RunContext = nil
+        local ContextSuccess = pcall(function()
+            IsNormalScript = ScriptInstance:IsA("Script")
+            if IsNormalScript then
+                RunContext = ScriptInstance.RunContext
+            end
+        end)
+        if ContextSuccess and IsNormalScript and RunContext ~= Enum.RunContext.Client then
+            return nil, "Bytecode capture skipped: executor requires Script.RunContext = Client"
+        end
+    end
     local Api, LoadError = LoadD()
     if not Api then
         return nil, LoadError or "Valm Decompiler loader is unavailable"
@@ -365,7 +378,7 @@ local function VDecomp(ScriptInstance)
     if #BytecodeProviders == 0 then
         local Failure = "The executor does not expose getscriptbytecode or dumpstring"
         Api.LastError = Failure
-        WarnFailure(Failure)
+        SetStatus("LastNativeError", Failure)
         return nil, Failure
     end
     local function GetBytecode(Target)
@@ -390,7 +403,7 @@ local function VDecomp(ScriptInstance)
         local ProviderSuccess, ProviderError = pcall(Api.SetBytecodeProvider, GetBytecode)
         if not ProviderSuccess then
             Api.LastError = tostring(ProviderError)
-            WarnFailure(Api.LastError)
+            SetStatus("LastNativeError", Api.LastError)
             return nil, Api.LastError
         end
     end
@@ -398,13 +411,13 @@ local function VDecomp(ScriptInstance)
     if not DecompOK then
         Api.LastError = "Native reconstruction raised an error: " .. tostring(DecompiledSource)
         SetStatus("LastNativeError", Api.LastError)
-        WarnFailure(Api.LastError)
+        SetStatus("LastNativeError", Api.LastError)
         return nil, Api.LastError
     end
     if type(DecompiledSource) ~= "string" or DecompiledSource:match("^%s*$") then
         Api.LastError = tostring(DecompileError or Api.LastError or "Native reconstruction did not return source")
         SetStatus("LastNativeError", Api.LastError)
-        WarnFailure(Api.LastError)
+        SetStatus("LastNativeError", Api.LastError)
         return nil, Api.LastError
     end
     Api.LastSuccessfulInput = "ScriptInstance"
@@ -24169,7 +24182,7 @@ A community plugin is executable Lua code. Review its source and only install pl
 				elseif obj:IsA("LocalScript") and (obj.RunContext == Enum.RunContext.Client or obj.RunContext == Enum.RunContext.Legacy) then
 					return true
 				elseif obj:IsA("Script") then
-					return true
+					return obj.RunContext == Enum.RunContext.Client
 				end
 				return false
 			end)
@@ -24848,9 +24861,8 @@ ____   ____      .__
 							end
 							env.ValmDecompilerLastSuccessfulDecompiler = DecompilerName
 							pcall(SetStatus, "LastSuccessfulDecompiler", DecompilerName)
-							if DecompilerName == "Valm Decompiler" then
-								env.ValmDecompilerLastNativeError = nil
-							end
+							env.ValmDecompilerLastNativeError = nil
+							pcall(SetStatus, "LastNativeError", nil)
 							return Output, nil, DecompilerName
 						end
 						local Failure = CallSuccess and (Detail or (type(Output) == "string" and Output or "returned invalid source")) or Output
@@ -35220,6 +35232,12 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 end
                 if IsUnderServerService(Object) then
                     return nil, "script source is not readable in this context"
+                end
+                if type(env) == "table" and type(env.isViableDecompileScript) == "function" then
+                    local ViableSuccess, IsViable = pcall(env.isViableDecompileScript, Object)
+                    if not ViableSuccess or not IsViable then
+                        return nil, "script is not client-visible or its RunContext is not supported by this executor"
+                    end
                 end
                 local Decompiler = type(env) == "table" and env.decompile or nil
                 if type(Decompiler) ~= "function" then
