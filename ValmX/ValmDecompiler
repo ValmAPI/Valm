@@ -798,6 +798,7 @@ local function OptimizeSource(DeclarationNames, SourceLines)
                     end
                     local CandidateIndent = CandidateLine:match("^(%s*)") or ""
                     if CandidateIndent ~= Indent then
+                        Blocked = true
                         break
                     end
                     local CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine, false)
@@ -1895,7 +1896,12 @@ local ValmDecompiler = {
     OpcodeNames = OpcodeNames,
     CacheLimit = CacheLimit,
     MaximumBytecodeBytes = MaxBytecodeBytes,
+    MaximumPrototypes = MaxPrototypes,
+    MaximumStrings = MaxStrings,
     MaximumInstructions = MaxInstructions,
+    MaximumOutputLines = MaxOutputLines,
+    MaximumOutputBytes = MaxOutputBytes,
+    MaximumReconstructionDepth = MaxReconstructionDepth,
     Cache = Cache
 }
 function ValmDecompiler.SetBytefallFallback(Callback)
