@@ -35908,8 +35908,13 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                             local ItemStart = os.clock()
                             local DecompiledSource, DecompileError = DecompileForReconstruction(Object)
                             local BytecodeSource = IsValidDecompile(DecompiledSource) and DecompiledSource or nil
-                            local BytecodePathCount, BytecodeRemoteMarkers, BytecodeScanError = ScanBytecodeReferences(Object, SourceName, BytecodeSource)
-                            if BytecodeScanError then
+                            local BytecodeScanSuccess, BytecodePathCount, BytecodeRemoteMarkers, BytecodeScanError = pcall(ScanBytecodeReferences, Object, SourceName, BytecodeSource)
+                            if not BytecodeScanSuccess then
+                                BytecodeScanError = tostring(BytecodePathCount)
+                                BytecodePathCount = nil
+                                BytecodeRemoteMarkers = nil
+                            end
+                            if not BytecodeScanSuccess or BytecodeScanError then
                                 BytecodeScanFailedCount = BytecodeScanFailedCount + 1
                                 if not BytecodeScanNoticeShown then
                                     BytecodeScanNoticeShown = true
