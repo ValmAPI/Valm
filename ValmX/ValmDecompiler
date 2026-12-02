@@ -26,6 +26,7 @@ local BytecodeVersionMin = 3
 local BytecodeVersionMax = 14
 local YieldCounter = 0
 local YieldInterval = 512
+local LastOpcodeMultiplier = 1
 local function YieldControl()
     YieldCounter = YieldCounter + 1
     if YieldCounter >= YieldInterval then
@@ -396,16 +397,19 @@ local function ReadProto(Reader, Version, TypeVersion, Strings, ProtoIndex)
     end
     return Proto
 end
-local function DecodeInstructions(Proto)
+local function DecodeInstructions(Proto, OpcodeMultiplier)
+    local Multiplier = tonumber(OpcodeMultiplier) or 1
     local Instructions = {}
     local PC = 1
     while PC <= #Proto.Words do
         YieldControl()
-        local Word = Proto.Words[PC]
-        local Opcode = Word % 256
+        local RawWord = Proto.Words[PC]
+        local RawOpcode = RawWord % 256
+        local Opcode = (RawOpcode * Multiplier) % 256
+        local Word = RawWord - RawOpcode + Opcode
         local Name = OpcodeNames[Opcode + 1]
         if not Name then
-            error("Unknown opcode " .. tostring(Opcode) .. " at instruction " .. tostring(PC - 1), 0)
+            error("Unknown opcode " .. tostring(RawOpcode) .. " decoded as " .. tostring(Opcode) .. " at instruction " .. tostring(PC - 1), 0)
         end
         local A = math.floor(Word / 256) % 256
         local B = math.floor(Word / 65536) % 256
@@ -418,7 +422,7 @@ local function DecodeInstructions(Proto)
         if E >= 8388608 then
             E = E - 16777216
         end
-        local Entry = {PC = PC - 1, Opcode = Opcode, Name = Name, A = A, B = B, C = C, D = D, E = E, Word = Word}
+        local Entry = {PC = PC - 1, Opcode = Opcode, RawOpcode = RawOpcode, Name = Name, A = A, B = B, C = C, D = D, E = E, Word = Word}
         if AuxiliaryOpcodes[Opcode] then
             if PC + 1 > #Proto.Words then
                 error("Missing auxiliary word for " .. Name .. " at instruction " .. tostring(PC - 1), 0)
@@ -430,6 +434,7 @@ local function DecodeInstructions(Proto)
         PC = PC + 1
     end
     Proto.Instructions = Instructions
+    Proto.OpcodeMultiplier = Multiplier
     return Instructions
 end
 local function ParseBytecode(Data)
@@ -502,10 +507,25 @@ local function ParseBytecode(Data)
     if not MainProto then
         error("Main prototype index is invalid", 0)
     end
-    for _, Proto in ipairs(Protos) do
-        DecodeInstructions(Proto)
+    local OpcodeMultiplier = 1
+    local StandardDecodeSuccess, StandardDecodeError = pcall(function()
+        for _, Proto in ipairs(Protos) do
+            DecodeInstructions(Proto, 1)
+        end
+    end)
+    if not StandardDecodeSuccess then
+        local RobloxDecodeSuccess, RobloxDecodeError = pcall(function()
+            for _, Proto in ipairs(Protos) do
+                DecodeInstructions(Proto, 203)
+            end
+        end)
+        if not RobloxDecodeSuccess then
+            error("Standard Luau opcode decoding failed: " .. tostring(StandardDecodeError) .. " | Roblox opcode decoding failed: " .. tostring(RobloxDecodeError), 0)
+        end
+        OpcodeMultiplier = 203
     end
-    return {Version = Version, TypeVersion = TypeVersion, Strings = Strings, Protos = Protos, MainProto = MainProto, MainProtoIndex = MainProtoIndex, TotalInstructions = TotalInstructions}
+    LastOpcodeMultiplier = OpcodeMultiplier
+    return {Version = Version, TypeVersion = TypeVersion, Strings = Strings, Protos = Protos, MainProto = MainProto, MainProtoIndex = MainProtoIndex, TotalInstructions = TotalInstructions, OpcodeMultiplier = OpcodeMultiplier}
 end
 local function GetConstant(Proto, Index)
     local Constant = Proto.Constants[Index + 1]
@@ -1531,6 +1551,7 @@ local function DisassembleParsed(Parsed, SelectedProto)
         "Type Version: " .. tostring(Parsed.TypeVersion),
         "Prototype Count: " .. tostring(#Parsed.Protos),
         "Instruction Count: " .. tostring(Parsed.TotalInstructions),
+        "Opcode Multiplier: " .. tostring(Parsed.OpcodeMultiplier or 1),
         ""
     }
     local Protos = SelectedProto and {SelectedProto} or Parsed.Protos
@@ -1618,7 +1639,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.12",
+    Version = "0.3.0-beta.13",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
@@ -1670,6 +1691,8 @@ function ValmDecompiler.Inspect(Source)
             TypeVersion = Parsed.TypeVersion,
             PrototypeCount = #Parsed.Protos,
             InstructionCount = Parsed.TotalInstructions,
+            OpcodeMultiplier = Parsed.OpcodeMultiplier or 1,
+            OpcodeEncoding = (Parsed.OpcodeMultiplier or 1) == 203 and "Roblox encoded" or "Standard Luau",
             MainPrototype = Parsed.MainProtoIndex,
             Prototypes = PrototypeSummaries
         }
@@ -1797,6 +1820,8 @@ function ValmDecompiler.GetStatus()
         Name = ValmDecompiler.Name,
         Version = ValmDecompiler.Version,
         BytecodeVersions = tostring(BytecodeVersionMin) .. "-" .. tostring(BytecodeVersionMax),
+        OpcodeMultiplier = LastOpcodeMultiplier,
+        OpcodeEncoding = LastOpcodeMultiplier == 203 and "Roblox encoded" or "Standard Luau",
         BytefallConnected = type(Fallback) == "function",
         NativeDecompiler = "Structured branches, nested closures, varargs, table reconstruction, register scope recovery, and constant folding",
         Disassembler = "Luau bytecode versions 3 through 14",
