@@ -34569,6 +34569,23 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             local WaitingForSnapshot = false
             local ScanRootsSummary = ""
             local ScanTruncated = false
+            local RemoteCount = 0
+            local RemoteEventCount = 0
+            local RemoteFunctionCount = 0
+            local UnreliableRemoteCount = 0
+            local RemoteErrorCount = 0
+            local RemotePathCount = 0
+            local RemoteLogEntryCount = 0
+            local RemoteInventoryTruncated = false
+            local RemotePaths = {}
+            local RemotePathSeen = {}
+            local RemoteLogConnection = nil
+            local MaxRemoteLogEntries = 80
+            local MaxRemoteInventoryEntries = 100
+            local RemoteRootNames = {
+                ServerScriptService = true,
+                ServerStorage = true
+            }
 
             local function PutStatus(Value)
                 StatusLabel.Text = "Status: " .. tostring(Value)
@@ -34597,6 +34614,158 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 if #OutputLines > MaxOutputLines then
                     table.remove(OutputLines, 1)
                 end
+            end
+
+            local function GetRemoteTraceback(ErrorValue)
+                local ErrorText = tostring(ErrorValue or "Unknown remote scanner error")
+                if type(debug) == "table" and type(debug.traceback) == "function" then
+                    local TraceSuccess, Trace = pcall(debug.traceback, ErrorText, 2)
+                    if TraceSuccess and type(Trace) == "string" then
+                        return Trace
+                    end
+                end
+                return ErrorText
+            end
+
+            local function ExtractRemotePaths(ErrorText, SourceName)
+                if type(ErrorText) ~= "string" then
+                    return
+                end
+                local LocalSeen = {}
+                for PathValue in ErrorText:gmatch("([%w_]+%.[%w_]+%.[%w_]+[%w_%.]*)") do
+                    local First = PathValue:match("^([%w_]+)%.")
+                    local CleanPath = PathValue:gsub("%.+$", "")
+                    local SegmentCount = 0
+                    for Segment in CleanPath:gmatch("[^%.]+") do
+                        if Segment == "" or #Segment > 128 then
+                            SegmentCount = 0
+                            break
+                        end
+                        SegmentCount = SegmentCount + 1
+                    end
+                    if First and RemoteRootNames[First] and SegmentCount >= 3 and not LocalSeen[CleanPath] then
+                        LocalSeen[CleanPath] = true
+                        if not RemotePathSeen[CleanPath] then
+                            RemotePathSeen[CleanPath] = true
+                            RemotePathCount = RemotePathCount + 1
+                            RemotePaths[#RemotePaths + 1] = {
+                                Path = CleanPath,
+                                Source = tostring(SourceName or "Unknown")
+                            }
+                            AddOutput("[PATH] " .. CleanPath .. " | " .. tostring(SourceName or "Unknown"))
+                        end
+                    end
+                end
+            end
+
+            local function RecordRemoteError(ErrorText, SourceName)
+                local Trace = tostring(ErrorText or "Unknown remote scanner error")
+                RemoteErrorCount = RemoteErrorCount + 1
+                if RemoteLogEntryCount < MaxRemoteLogEntries then
+                    RemoteLogEntryCount = RemoteLogEntryCount + 1
+                    AddOutput("[ERROR] " .. ShortenPath(Trace:gsub("%s+", " "), 220))
+                end
+                ExtractRemotePaths(Trace, SourceName)
+            end
+
+            local function StartRemoteLogCapture()
+                if RemoteLogConnection then
+                    pcall(function()
+                        RemoteLogConnection:Disconnect()
+                    end)
+                    RemoteLogConnection = nil
+                end
+                local LogService = GetService("LogService")
+                if not LogService then
+                    AddOutput("REMOTE TRACE: LogService is unavailable in this runtime.")
+                    return
+                end
+                local MessageOut = nil
+                local SignalSuccess = pcall(function()
+                    MessageOut = LogService.MessageOut
+                end)
+                if not SignalSuccess or not MessageOut then
+                    AddOutput("REMOTE TRACE: LogService.MessageOut is unavailable.")
+                    return
+                end
+                local ConnectSuccess, Connection = pcall(function()
+                    return MessageOut:Connect(function(Message, MessageType)
+                        local TextValue = tostring(Message or "")
+                        local TypeValue = tostring(MessageType or "")
+                        local IsError = TypeValue:lower():find("error", 1, true) ~= nil
+                            or TextValue:lower():find("stack traceback:", 1, true) ~= nil
+                            or TextValue:lower():find("invoke server", 1, true) ~= nil and TextValue:lower():find("error", 1, true) ~= nil
+                        if IsError then
+                            RecordRemoteError(TextValue, "LogService")
+                        end
+                    end)
+                end)
+                if ConnectSuccess then
+                    RemoteLogConnection = Connection
+                else
+                    AddOutput("REMOTE TRACE: Could not connect to LogService.MessageOut.")
+                end
+            end
+
+            local function StopRemoteLogCapture()
+                if RemoteLogConnection then
+                    pcall(function()
+                        RemoteLogConnection:Disconnect()
+                    end)
+                    RemoteLogConnection = nil
+                end
+            end
+
+            local function ScanRemoteInventory()
+                local Descendants = nil
+                local ScanSuccess, ScanError = pcall(function()
+                    Descendants = game:GetDescendants()
+                end)
+                if not ScanSuccess or type(Descendants) ~= "table" then
+                    AddOutput("REMOTE SCAN FAILED: " .. tostring(ScanError or "Could not enumerate game descendants"))
+                    return
+                end
+                AddOutput("")
+                AddOutput("XPCALL REMOTE SCANNER")
+                AddOutput("Inspecting remote instances without invoking them.")
+                for Index, Object in ipairs(Descendants) do
+                    local InspectSuccess, RemoteInfo = xpcall(function()
+                        local ClassName = Object.ClassName
+                        if ClassName == "RemoteEvent" or ClassName == "RemoteFunction" or ClassName == "UnreliableRemoteEvent" then
+                            return {
+                                ClassName = ClassName,
+                                Path = Object:GetFullName()
+                            }
+                        end
+                        return nil
+                    end, GetRemoteTraceback)
+                    if InspectSuccess and RemoteInfo then
+                        RemoteCount = RemoteCount + 1
+                        if RemoteInfo.ClassName == "RemoteEvent" then
+                            RemoteEventCount = RemoteEventCount + 1
+                        elseif RemoteInfo.ClassName == "RemoteFunction" then
+                            RemoteFunctionCount = RemoteFunctionCount + 1
+                        elseif RemoteInfo.ClassName == "UnreliableRemoteEvent" then
+                            UnreliableRemoteCount = UnreliableRemoteCount + 1
+                        end
+                        if RemoteCount <= MaxRemoteInventoryEntries then
+                            AddOutput("[REMOTE] " .. RemoteInfo.ClassName .. " | " .. tostring(RemoteInfo.Path))
+                        elseif not RemoteInventoryTruncated then
+                            RemoteInventoryTruncated = true
+                            AddOutput("Remote inventory display capped at " .. tostring(MaxRemoteInventoryEntries) .. " entries.")
+                        end
+                    elseif not InspectSuccess then
+                        RecordRemoteError(RemoteInfo, "Remote inspection")
+                    end
+                    if Index % 250 == 0 then
+                        task.wait()
+                    end
+                end
+                AddOutput("Remotes discovered: " .. tostring(RemoteCount))
+                AddOutput("RemoteEvents: " .. tostring(RemoteEventCount))
+                AddOutput("RemoteFunctions: " .. tostring(RemoteFunctionCount))
+                AddOutput("UnreliableRemoteEvents: " .. tostring(UnreliableRemoteCount))
+                AddOutput("No remote calls were sent by this inventory scan.")
             end
 
             local function Notify(Value, Duration)
@@ -35613,6 +35782,17 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 WorkspaceScriptsFound = 0
                 ReplicatedStorageScriptsFound = 0
                 FailedCount = 0
+                RemoteCount = 0
+                RemoteEventCount = 0
+                RemoteFunctionCount = 0
+                UnreliableRemoteCount = 0
+                RemoteErrorCount = 0
+                RemotePathCount = 0
+                RemoteLogEntryCount = 0
+                RemoteInventoryTruncated = false
+                RemotePaths = {}
+                RemotePathSeen = {}
+                StopRemoteLogCapture()
                 ReconstructedObjectSeen = {}
             end
 
@@ -35629,6 +35809,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             end
 
             local function FinishScanButton()
+                StopRemoteLogCapture()
                 Busy = false
                 SnapshotReady = false
                 SnapshotBusy = false
@@ -35719,6 +35900,8 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
                 task.spawn(function()
                     local Success, ErrorMessage = pcall(function()
+                        StartRemoteLogCapture()
+                        ScanRemoteInventory()
                         if TotalScripts == 0 then
                             AddOutput("No Script, LocalScript, or ModuleScript instances were exposed by the current runtime.")
                         end
@@ -35778,6 +35961,12 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         AddOutput("Game objects visited: " .. tostring(ObjectCount))
                         AddOutput("Scripts with readable source: " .. tostring(DecompiledCount))
                         AddOutput("Objects Reconstructed: " .. tostring(ReferenceObjectsCreated))
+                        AddOutput("Remotes discovered: " .. tostring(RemoteCount))
+                        AddOutput("RemoteEvents: " .. tostring(RemoteEventCount))
+                        AddOutput("RemoteFunctions: " .. tostring(RemoteFunctionCount))
+                        AddOutput("UnreliableRemoteEvents: " .. tostring(UnreliableRemoteCount))
+                        AddOutput("Observed client error messages: " .. tostring(RemoteErrorCount))
+                        AddOutput("Server-service paths found in observed error messages: " .. tostring(RemotePathCount))
                         AddOutput("Workspace scripts discovered and analyzed: " .. tostring(WorkspaceScriptsFound))
                         AddOutput("ReplicatedStorage scripts discovered and analyzed: " .. tostring(ReplicatedStorageScriptsFound))
                         AddOutput("Failures: " .. tostring(FailedCount))
@@ -35797,6 +35986,17 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                                 AddOutput(Entry.Path .. " | referenced by " .. Entry.SourceName .. " | " .. State .. " | reference reconstruction, not guaranteed to match original server source")
                             end
                         end
+
+                        AddOutput("")
+                        AddOutput("XPCALL REMOTE ERROR TRACE SUMMARY")
+                        if #RemotePaths == 0 then
+                            AddOutput("No ServerScriptService or ServerStorage paths were found in observed client error messages.")
+                        else
+                            for PathIndex, Entry in ipairs(RemotePaths) do
+                                AddOutput("  " .. tostring(PathIndex) .. ". " .. Entry.Path .. " | " .. Entry.Source)
+                            end
+                        end
+                        AddOutput("Remote scan is passive. Server-side error tracebacks are not exposed to the client unless the game explicitly returns them.")
 
                         if ScanTruncated then
                             AddOutput("Discovery was truncated by the safety limit; run again after narrowing the game state if needed.")
@@ -35834,6 +36034,14 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             ScannerApp = Main.CreateApp({
                 Name = "Script Reconstructor",
                 Icon = "rbxassetid://132219639122842",
+                Open = false,
+                OnClick = function(IsOpen)
+                    Panel.Visible = IsOpen
+                end
+            })
+            RemoteScannerApp = Main.CreateApp({
+                Name = "XPCALL Remote Scanner",
+                Icon = "rbxassetid://13653149147",
                 Open = false,
                 OnClick = function(IsOpen)
                     Panel.Visible = IsOpen
