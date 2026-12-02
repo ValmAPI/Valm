@@ -721,10 +721,13 @@ local function IsSimpleInlineExpression(Expression)
     end
     return Expression:sub(1, 1) == string.char(34) and Expression:sub(-1) == string.char(34)
 end
-local function ParseSimpleAssignment(Line)
+local function ParseSimpleAssignment(Line, IncludeIndent)
     local Indent, Name, Expression = Line:match("^(%s*)([%a_][%w_]*)%s*=%s*(.-)%s*$")
     if not Name or Expression == "" or Expression:sub(1, 1) == "=" then
         return nil
+    end
+    if IncludeIndent == false then
+        return Name, Expression
     end
     return Indent, Name, Expression
 end
@@ -755,7 +758,7 @@ local function OptimizeSource(DeclarationNames, SourceLines)
                     Blocked = true
                     break
                 end
-                local CandidateIndentValue, CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine)
+                local CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine, false)
                 local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
                 local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
                 if CurrentCount > 0 then
@@ -1164,7 +1167,6 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
             EmitLine("end")
         end
     end
-    local HasReturn = false
     local InstructionIndex = 1
     while InstructionIndex <= #Instructions do
         YieldControl()
@@ -1581,7 +1583,6 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
                 return nil, "CALL produces more than sixteen results"
             end
         elseif Name == "RETURN" then
-            HasReturn = true
             local Values = {}
             if B == 0 then
                 if MultiValue and MultiValueStart and MultiValueStart >= A then
