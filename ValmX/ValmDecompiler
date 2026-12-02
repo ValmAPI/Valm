@@ -1085,7 +1085,11 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
                 return nil, "Unmatched forward jump at instruction " .. tostring(Instruction.PC)
             end
         elseif Name == "CMPPROTO" then
-            return nil, "CMPPROTO class dispatch requires advanced reconstruction"
+            local FallbackIndex = GetTargetIndex(Instruction)
+            if FallbackIndex <= InstructionIndex or FallbackIndex > #Instructions + 1 then
+                return nil, "CMPPROTO fallback target is invalid at instruction " .. tostring(Instruction.PC)
+            end
+            InstructionIndex = FallbackIndex - 1
         elseif Name == "NOP" or Name == "BREAK" or Name == "CLOSEUPVALS" or Name == "PREPVARARGS" or Name == "COVERAGE" or Name == "NATIVECALL" or Name == "FASTCALL" or Name == "FASTCALL1" or Name == "FASTCALL2" or Name == "FASTCALL2K" or Name == "FASTCALL3" or Name == "FASTPCALL" then
         elseif Name == "LOADNIL" then
             WriteReg(A, "nil", PC, nil, true)
@@ -1610,7 +1614,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.11",
+    Version = "0.3.0-beta.12",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
