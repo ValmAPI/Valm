@@ -625,6 +625,198 @@ local function GetDebugLocalName(Proto, Register, PC, UsedNames, UsePascalCase)
     UsedNames[Name] = true
     return Name
 end
+local function CountSourceIdentifier(Source, Name)
+    local Count = 0
+    local Index = 1
+    while Index <= #Source do
+        local Character = Source:sub(Index, Index)
+        if Character == string.char(34) then
+            Index = Index + 1
+            while Index <= #Source do
+                local Current = Source:sub(Index, Index)
+                if Current == string.char(92) then
+                    Index = Index + 2
+                elseif Current == string.char(34) then
+                    Index = Index + 1
+                    break
+                else
+                    Index = Index + 1
+                end
+            end
+        elseif Character:match("[%a_]") then
+            local StartIndex = Index
+            Index = Index + 1
+            while Index <= #Source and Source:sub(Index, Index):match("[%w_]") do
+                Index = Index + 1
+            end
+            if Source:sub(StartIndex, Index - 1) == Name then
+                Count = Count + 1
+            end
+        else
+            Index = Index + 1
+        end
+    end
+    return Count
+end
+local function ReplaceSourceIdentifier(Source, Name, Replacement)
+    local Parts = {}
+    local Index = 1
+    while Index <= #Source do
+        local Character = Source:sub(Index, Index)
+        if Character == string.char(34) then
+            local StartIndex = Index
+            Index = Index + 1
+            while Index <= #Source do
+                local Current = Source:sub(Index, Index)
+                if Current == string.char(92) then
+                    Index = Index + 2
+                elseif Current == string.char(34) then
+                    Index = Index + 1
+                    break
+                else
+                    Index = Index + 1
+                end
+            end
+            Parts[#Parts + 1] = Source:sub(StartIndex, Index - 1)
+        elseif Character:match("[%a_]") then
+            local StartIndex = Index
+            Index = Index + 1
+            while Index <= #Source and Source:sub(Index, Index):match("[%w_]") do
+                Index = Index + 1
+            end
+            local Token = Source:sub(StartIndex, Index - 1)
+            Parts[#Parts + 1] = Token == Name and Replacement or Token
+        else
+            Parts[#Parts + 1] = Character
+            Index = Index + 1
+        end
+    end
+    return table.concat(Parts)
+end
+local function IsSimpleInlineExpression(Expression)
+    if Expression == "nil" or Expression == "true" or Expression == "false" or Expression == "..." then
+        return true
+    end
+    if Expression:match("^[%a_][%w_]*(%.[%a_][%w_]*)*$") then
+        return true
+    end
+    if Expression:match("^%-?%d+%.?%d*$") or Expression:match("^%-?%d+%.?%d*[eE][%+%-]?%d+$") then
+        return true
+    end
+    if Expression:sub(1, 1) == string.char(34) and Expression:sub(-1) == string.char(34) then
+        return true
+    end
+    return false
+end
+local function ParseSimpleAssignment(Line)
+    local Indent, Name, Expression = Line:match("^(%s*)([%a_][%w_]*)%s*=%s*(.-)%s*$")
+    if not Name or Expression == "" or Expression:sub(1, 1) == "=" then
+        return nil
+    end
+    return Indent, Name, Expression
+end
+local function OptimizeSource(OutputLines)
+    local DeclarationNames = {}
+    local DeclaredNames = {}
+    local Body = {}
+    local ReadingDeclarations = true
+    for _, Line in ipairs(OutputLines) do
+        if ReadingDeclarations and Line:match("^local%s+") then
+            local DeclarationText = Line:match("^local%s+(.+)$")
+            for Name in DeclarationText:gmatch("[%a_][%w_]*") do
+                if not DeclaredNames[Name] then
+                    DeclaredNames[Name] = true
+                    DeclarationNames[#DeclarationNames + 1] = Name
+                end
+            end
+        else
+            ReadingDeclarations = false
+            Body[#Body + 1] = Line
+        end
+    end
+    local Index = 1
+    while Index <= #Body do
+        local Indent, Target, Expression = ParseSimpleAssignment(Body[Index])
+        if Target and DeclaredNames[Target] and IsSimpleInlineExpression(Expression) then
+            local UseLine = nil
+            local UseCount = 0
+            local Blocked = false
+            for CandidateIndex = Index + 1, #Body do
+                local CandidateLine = Body[CandidateIndex]
+                local CandidateIndent = CandidateLine:match("^(%s*)") or ""
+                if CandidateIndent ~= Indent then
+                    break
+                end
+                local CandidateAssignmentIndent, CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine)
+                local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
+                local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
+                if CurrentCount > 0 then
+                    UseCount = CurrentCount
+                    UseLine = CandidateIndex
+                    break
+                end
+                if CandidateTarget then
+                    if CandidateTarget == Target then
+                        break
+                    end
+                    if not IsSimpleInlineExpression(CandidateExpression) then
+                        Blocked = true
+                        break
+                    end
+                elseif CandidateLine:match("^%s*return%s*$") then
+                    break
+                else
+                    Blocked = true
+                    break
+                end
+            end
+            if UseCount == 1 and UseLine then
+                local ConsumerIndent, ConsumerTarget, ConsumerExpression = ParseSimpleAssignment(Body[UseLine])
+                if ConsumerTarget == Target then
+                    Body[UseLine] = ConsumerIndent .. ConsumerTarget .. " = " .. ReplaceSourceIdentifier(ConsumerExpression, Target, Expression)
+                else
+                    Body[UseLine] = ReplaceSourceIdentifier(Body[UseLine], Target, Expression)
+                end
+                table.remove(Body, Index)
+                if Index > 1 then
+                    Index = Index - 1
+                end
+            elseif UseCount == 0 and not Blocked then
+                table.remove(Body, Index)
+                if Index > 1 then
+                    Index = Index - 1
+                end
+            else
+                Index = Index + 1
+            end
+        else
+            Index = Index + 1
+        end
+    end
+    if #Body > 0 and Body[#Body]:match("^%s*return%s*$") then
+        table.remove(Body)
+    end
+    local BodyText = table.concat(Body, "\n")
+    local KeptDeclarations = {}
+    for _, Name in ipairs(DeclarationNames) do
+        if CountSourceIdentifier(BodyText, Name) > 0 then
+            KeptDeclarations[#KeptDeclarations + 1] = Name
+        end
+    end
+    local Result = {}
+    for StartIndex = 1, #KeptDeclarations, 100 do
+        local DeclarationGroup = {}
+        for DeclarationIndex = StartIndex, math.min(StartIndex + 99, #KeptDeclarations) do
+            DeclarationGroup[#DeclarationGroup + 1] = KeptDeclarations[DeclarationIndex]
+        end
+        Result[#Result + 1] = "local " .. table.concat(DeclarationGroup, ", ")
+    end
+    for _, Line in ipairs(Body) do
+        Result[#Result + 1] = Line
+    end
+    return table.concat(Result, "\n")
+end
+
 local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, Depth)
     local UsePascalCase = not Options or Options.PascalCase ~= false
     local CurrentDepth = Depth or 0
@@ -1542,7 +1734,7 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
     if not HasReturn and #OutputLines == 0 then
         return ""
     end
-    return table.concat(OutputLines, "\n")
+    return OptimizeSource(OutputLines)
 end
 local function DisassembleParsed(Parsed, SelectedProto)
     local Lines = {
@@ -1639,7 +1831,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.13",
+    Version = "0.3.0-beta.14",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
