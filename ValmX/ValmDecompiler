@@ -1085,8 +1085,12 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
                 return nil, "Unmatched forward jump at instruction " .. tostring(Instruction.PC)
             end
         elseif Name == "CMPPROTO" then
-            local FallbackIndex = GetTargetIndex(Instruction)
-            if FallbackIndex <= InstructionIndex or FallbackIndex > #Instructions + 1 then
+            local FallbackPc = Instruction.PC + Instruction.D + 1
+            local FallbackIndex = InstructionIndexByPc[FallbackPc]
+            if not FallbackIndex and FallbackPc == #Proto.Words then
+                FallbackIndex = #Instructions + 1
+            end
+            if not FallbackIndex or FallbackIndex <= InstructionIndex then
                 return nil, "CMPPROTO fallback target is invalid at instruction " .. tostring(Instruction.PC)
             end
             InstructionIndex = FallbackIndex - 1
