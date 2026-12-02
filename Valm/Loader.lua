@@ -34522,7 +34522,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 end
             end)
 
-            local ScannerApp
+            local ScannerApp, RemoteScannerApp
             CloseButton.Activated:Connect(function()
                 if ScannerApp and ScannerApp.Disable then
                     ScannerApp.Disable()
@@ -34663,7 +34663,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 RemoteErrorCount = RemoteErrorCount + 1
                 if RemoteLogEntryCount < MaxRemoteLogEntries then
                     RemoteLogEntryCount = RemoteLogEntryCount + 1
-                    AddOutput("[ERROR] " .. ShortenPath(Trace:gsub("%s+", " "), 220))
+                    AddOutput("[ERROR] " .. Trace:gsub("%s+", " "):sub(1, 220))
                 end
                 ExtractRemotePaths(Trace, SourceName)
             end
@@ -34675,7 +34675,13 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     end)
                     RemoteLogConnection = nil
                 end
-                local LogService = GetService("LogService")
+                local LogService = nil
+                local ServiceSuccess = pcall(function()
+                    LogService = game:GetService("LogService")
+                end)
+                if not ServiceSuccess then
+                    LogService = nil
+                end
                 if not LogService then
                     AddOutput("REMOTE TRACE: LogService is unavailable in this runtime.")
                     return
