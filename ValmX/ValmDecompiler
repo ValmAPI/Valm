@@ -723,6 +723,13 @@ local function IsSimpleInlineExpression(Expression)
     if Expression:match("^%-?%d+%.?%d*$") or Expression:match("^%-?%d+%.?%d*[eE][%+%-]?%d+$") then
         return true
     end
+    local InnerExpression = Expression:match("^%b()$")
+    if InnerExpression then
+        InnerExpression = Expression:sub(2, -2)
+        if InnerExpression:match("^[%w_%s%(%)%+%-%*/%%%^%.]+$") then
+            return true
+        end
+    end
     return Expression:sub(1, 1) == string.char(34) and Expression:sub(-1) == string.char(34)
 end
 local function ParseSimpleAssignment(Line, IncludeIndent)
@@ -850,7 +857,7 @@ local function OptimizeSource(DeclarationNames, SourceLines)
                         if CandidateTarget == Target then
                             break
                         end
-                        if CandidateTarget == ExpressionRoot then
+                        if CandidateTarget == ExpressionRoot or CountSourceIdentifier(Expression, CandidateTarget) > 0 then
                             Blocked = true
                             break
                         end
@@ -2015,7 +2022,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.19",
+    Version = "0.3.0-beta.20",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
