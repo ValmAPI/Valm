@@ -750,6 +750,10 @@ local function OptimizeSource(DeclarationNames, SourceLines)
                 if CandidateIndent ~= Indent then
                     break
                 end
+                if CandidateLine:find("\n", 1, true) then
+                    Blocked = true
+                    break
+                end
                 local CandidateIndentValue, CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine)
                 local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
                 local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
