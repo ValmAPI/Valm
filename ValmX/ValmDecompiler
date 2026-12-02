@@ -16,16 +16,20 @@ local GetScriptBytecode = GetGlobal("getscriptbytecode") or GetGlobal("dumpstrin
 local ActiveBytecodeProvider = GetScriptBytecode
 local Cache = setmetatable({}, {__mode = "k"})
 local CacheOrder = {}
-local CacheLimit = 24
-local MaxBytecodeBytes = 4194304
-local MaxPrototypes = 2048
-local MaxStrings = 32768
-local MaxInstructions = 100000
-local MaxOutputLines = 12000
+local CacheLimit = 12
+local MaxBytecodeBytes = 8388608
+local MaxPrototypes = 8192
+local MaxStrings = 131072
+local MaxInstructions = 250000
+local MaxOutputLines = 100000
+local MaxOutputBytes = 12582912
+local MaxOptimizationLines = 20000
+local MaxOptimizationLookahead = 128
+local MaxReconstructionDepth = 96
 local BytecodeVersionMin = 3
 local BytecodeVersionMax = 14
 local YieldCounter = 0
-local YieldInterval = 512
+local YieldInterval = 256
 local LastOpcodeMultiplier = 1
 local function YieldControl()
     YieldCounter = YieldCounter + 1
@@ -445,7 +449,7 @@ local function ParseBytecode(Data)
         error("Bytecode is empty or truncated", 0)
     end
     if #Data > MaxBytecodeBytes then
-        error("Bytecode exceeds the 4 MiB safety limit", 0)
+        error("Bytecode exceeds the 8 MiB safety limit", 0)
     end
     local Reader = NewReader(Data)
     local Version = ReadByte(Reader)
@@ -731,6 +735,43 @@ local function ParseSimpleAssignment(Line, IncludeIndent)
     end
     return Indent, Name, Expression
 end
+local function CountDeclaredSourceIdentifiers(Source, DeclaredNames)
+    local Counts = {}
+    for Name in pairs(DeclaredNames) do
+        Counts[Name] = 0
+    end
+    local Index = 1
+    while Index <= #Source do
+        local Character = Source:sub(Index, Index)
+        if Character == string.char(34) then
+            Index = Index + 1
+            while Index <= #Source do
+                local Current = Source:sub(Index, Index)
+                if Current == string.char(92) then
+                    Index = Index + 2
+                elseif Current == string.char(34) then
+                    Index = Index + 1
+                    break
+                else
+                    Index = Index + 1
+                end
+            end
+        elseif Character:match("[%a_]") then
+            local StartIndex = Index
+            Index = Index + 1
+            while Index <= #Source and Source:sub(Index, Index):match("[%w_]") do
+                Index = Index + 1
+            end
+            local Name = Source:sub(StartIndex, Index - 1)
+            if Counts[Name] ~= nil then
+                Counts[Name] = Counts[Name] + 1
+            end
+        else
+            Index = Index + 1
+        end
+    end
+    return Counts
+end
 local function OptimizeSource(DeclarationNames, SourceLines)
     local DeclaredNames = {}
     local Body = {}
@@ -740,81 +781,89 @@ local function OptimizeSource(DeclarationNames, SourceLines)
     for _, Line in ipairs(SourceLines) do
         Body[#Body + 1] = Line
     end
-    local Index = 1
-    while Index <= #Body do
-        local Indent, Target, Expression = ParseSimpleAssignment(Body[Index])
-        local ExpressionRoot = Expression and Expression:match("^([%a_][%w_]*)")
-        if Target and DeclaredNames[Target] and IsSimpleInlineExpression(Expression) then
-            local UseLine = nil
-            local UseCount = 0
-            local Blocked = false
-            for CandidateIndex = Index + 1, #Body do
-                local CandidateLine = Body[CandidateIndex]
-                local CandidateIndent = CandidateLine:match("^(%s*)") or ""
-                if CandidateIndent ~= Indent then
-                    break
-                end
-                if CandidateLine:find("\n", 1, true) then
-                    Blocked = true
-                    break
-                end
-                local CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine, false)
-                local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
-                local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
-                if CurrentCount > 0 then
-                    UseCount = CurrentCount
-                    UseLine = CandidateIndex
-                    break
-                end
-                if CandidateTarget then
-                    if CandidateTarget == Target then
+    if #Body <= MaxOptimizationLines then
+        local Index = 1
+        while Index <= #Body do
+            local Indent, Target, Expression = ParseSimpleAssignment(Body[Index])
+            local ExpressionRoot = Expression and Expression:match("^([%a_][%w_]*)")
+            if Target and DeclaredNames[Target] and IsSimpleInlineExpression(Expression) then
+                local UseLine = nil
+                local UseCount = 0
+                local Blocked = false
+                local LookaheadEnd = math.min(#Body, Index + MaxOptimizationLookahead)
+                for CandidateIndex = Index + 1, LookaheadEnd do
+                    local CandidateLine = Body[CandidateIndex]
+                    if CandidateLine == false then
+                        continue
+                    end
+                    local CandidateIndent = CandidateLine:match("^(%s*)") or ""
+                    if CandidateIndent ~= Indent then
                         break
                     end
-                    if CandidateTarget == ExpressionRoot then
+                    local CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine, false)
+                    local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
+                    local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
+                    if CurrentCount > 0 then
+                        UseCount = CurrentCount
+                        UseLine = CandidateIndex
+                        break
+                    end
+                    if CandidateTarget then
+                        if CandidateTarget == Target then
+                            break
+                        end
+                        if CandidateTarget == ExpressionRoot then
+                            Blocked = true
+                            break
+                        end
+                        if not IsSimpleInlineExpression(CandidateExpression) then
+                            Blocked = true
+                            break
+                        end
+                    elseif CandidateLine:match("^%s*return%s*$") then
+                        break
+                    else
                         Blocked = true
                         break
                     end
-                    if not IsSimpleInlineExpression(CandidateExpression) then
-                        Blocked = true
-                        break
-                    end
-                elseif CandidateLine:match("^%s*return%s*$") then
-                    break
-                else
+                end
+                if not UseLine and LookaheadEnd < #Body then
                     Blocked = true
-                    break
                 end
-            end
-            if UseCount == 1 and UseLine then
-                local ConsumerIndent, ConsumerTarget, ConsumerExpression = ParseSimpleAssignment(Body[UseLine])
-                if ConsumerTarget == Target then
-                    Body[UseLine] = ConsumerIndent .. ConsumerTarget .. " = " .. ReplaceSourceIdentifier(ConsumerExpression, Target, Expression)
+                if UseCount == 1 and UseLine then
+                    local ConsumerIndent, ConsumerTarget, ConsumerExpression = ParseSimpleAssignment(Body[UseLine])
+                    if ConsumerTarget == Target then
+                        Body[UseLine] = ConsumerIndent .. ConsumerTarget .. " = " .. ReplaceSourceIdentifier(ConsumerExpression, Target, Expression)
+                    else
+                        Body[UseLine] = ReplaceSourceIdentifier(Body[UseLine], Target, Expression)
+                    end
+                    Body[Index] = false
+                    Index = UseLine
+                elseif UseCount == 0 and not Blocked then
+                    Body[Index] = false
+                    Index = Index + 1
                 else
-                    Body[UseLine] = ReplaceSourceIdentifier(Body[UseLine], Target, Expression)
-                end
-                table.remove(Body, Index)
-                if Index > 1 then
-                    Index = Index - 1
-                end
-            elseif UseCount == 0 and not Blocked then
-                table.remove(Body, Index)
-                if Index > 1 then
-                    Index = Index - 1
+                    Index = Index + 1
                 end
             else
                 Index = Index + 1
             end
-        else
-            Index = Index + 1
         end
     end
-    if #Body > 0 and Body[#Body]:match("^%s*return%s*$") then
-        table.remove(Body)
+    local CompactBody = {}
+    for _, Line in ipairs(Body) do
+        if Line ~= false then
+            CompactBody[#CompactBody + 1] = Line
+        end
     end
-    local BodyText = table.concat(Body, "\n")
+    if #CompactBody > 0 and CompactBody[#CompactBody]:match("^%s*return%s*$") then
+        table.remove(CompactBody)
+    end
+    local BodyText = table.concat(CompactBody, "\n")
+    local Counts = CountDeclaredSourceIdentifiers(BodyText, DeclaredNames)
     local KeptDeclarations = {}
     for _, Name in ipairs(DeclarationNames) do
-        if CountSourceIdentifier(BodyText, Name) > 0 then
+        if (Counts[Name] or 0) > 0 then
             KeptDeclarations[#KeptDeclarations + 1] = Name
         end
     end
@@ -826,7 +875,7 @@ local function OptimizeSource(DeclarationNames, SourceLines)
         end
         Result[#Result + 1] = "local " .. table.concat(DeclarationGroup, ", ")
     end
-    for _, Line in ipairs(Body) do
+    for _, Line in ipairs(CompactBody) do
         Result[#Result + 1] = Line
     end
     return table.concat(Result, "\n")
@@ -835,15 +884,21 @@ end
 local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, Depth)
     local UsePascalCase = not Options or Options.PascalCase ~= false
     local CurrentDepth = Depth or 0
-    if CurrentDepth > 64 then
-        return nil, "Nested function depth exceeds the reconstruction limit"
+    if CurrentDepth > MaxReconstructionDepth then
+        return nil, "Nested function depth exceeds the reconstruction limit of " .. tostring(MaxReconstructionDepth)
     end
     CaptureNames = CaptureNames or {}
     local Lines = {}
+    local OutputBytes = 0
     local IndentLevel = 0
     local CurrentPC = 0
     local function EmitLine(Value)
-        Lines[#Lines + 1] = string.rep("    ", IndentLevel) .. tostring(Value)
+        local Line = string.rep("    ", IndentLevel) .. tostring(Value)
+        OutputBytes = OutputBytes + #Line + 1
+        if OutputBytes > MaxOutputBytes then
+            error("Reconstructed source exceeds the " .. tostring(math.floor(MaxOutputBytes / 1048576)) .. " MiB output safety limit", 0)
+        end
+        Lines[#Lines + 1] = Line
     end
     local Registers = {}
     local Declared = {}
@@ -1728,8 +1783,8 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         end
         CloseBlock(Block)
     end
-    if #TopDeclarations + Proto.NumParams > 190 then
-        return nil, "Function uses too many simultaneously live local registers for safe source reconstruction"
+    if #TopDeclarations + Proto.NumParams > 255 then
+        return nil, "Function exceeds the 255-register limit supported by Luau bytecode"
     end
     if #Lines == 0 then
         return ""
@@ -1831,7 +1886,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.14",
+    Version = "0.3.0-beta.15",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
