@@ -899,18 +899,25 @@ local function OptimizeSource(DeclarationNames, SourceLines)
     end
     local FirstLines = GetFirstIdentifierLines(CompactBody, DeclaredNames)
     local HoistedDeclarations = {}
+    local ScopedBody = {}
     for LineIndex, Line in ipairs(CompactBody) do
         local Indent, Target, Expression = ParseSimpleAssignment(Line)
         if Target
             and DeclaredNames[Target]
             and FirstLines[Target] == LineIndex
-            and Indent == ""
-            and not Expression:find("\n", 1, true)
-            and CountSourceIdentifier(Expression, Target) == 0 then
-            CompactBody[LineIndex] = "local " .. Target .. " = " .. Expression
+            and Indent == "" then
             HoistedDeclarations[Target] = true
+            if Expression:find("\n", 1, true) or CountSourceIdentifier(Expression, Target) > 0 then
+                ScopedBody[#ScopedBody + 1] = "local " .. Target
+                ScopedBody[#ScopedBody + 1] = Line
+            else
+                ScopedBody[#ScopedBody + 1] = "local " .. Target .. " = " .. Expression
+            end
+        else
+            ScopedBody[#ScopedBody + 1] = Line
         end
     end
+    CompactBody = ScopedBody
     local BodyText = table.concat(CompactBody, "\n")
     local Counts = CountDeclaredSourceIdentifiers(BodyText, DeclaredNames)
     local KeptDeclarations = {}
@@ -2008,7 +2015,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.18",
+    Version = "0.3.0-beta.19",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
