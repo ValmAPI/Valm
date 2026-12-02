@@ -34389,7 +34389,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             Description.Position = UDim2.fromOffset(12, 31)
             Description.Size = UDim2.new(1, -24, 0, 25)
             Description.Font = Enum.Font.Gotham
-            Description.Text = "RS + Workspace · set script limit to 0 for all discovered"
+            Description.Text = "RS + Workspace · scripts + remotes · 0 = all discovered"
             Description.TextColor3 = MutedColor
             Description.TextSize = 11
             Description.TextWrapped = true
