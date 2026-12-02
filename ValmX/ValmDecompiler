@@ -740,6 +740,7 @@ local function OptimizeSource(DeclarationNames, SourceLines)
     local Index = 1
     while Index <= #Body do
         local Indent, Target, Expression = ParseSimpleAssignment(Body[Index])
+        local ExpressionRoot = Expression and Expression:match("^([%a_][%w_]*)")
         if Target and DeclaredNames[Target] and IsSimpleInlineExpression(Expression) then
             local UseLine = nil
             local UseCount = 0
@@ -764,6 +765,10 @@ local function OptimizeSource(DeclarationNames, SourceLines)
                 end
                 if CandidateTarget then
                     if CandidateTarget == Target then
+                        break
+                    end
+                    if CandidateTarget == ExpressionRoot then
+                        Blocked = true
                         break
                     end
                     if not IsSimpleInlineExpression(CandidateExpression) then
