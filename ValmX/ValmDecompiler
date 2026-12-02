@@ -1699,19 +1699,27 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
                 return nil, "Nested prototype index is invalid"
             end
             local ChildCaptureNames = {}
-            local CaptureCount = ChildProto.NumUpvalues
+            local ExpectedCaptureCount = ChildProto.NumUpvalues
+            local CaptureCount = 0
+            while Instructions[InstructionIndex + CaptureCount + 1]
+                and Instructions[InstructionIndex + CaptureCount + 1].Name == "CAPTURE" do
+                CaptureCount = CaptureCount + 1
+                if CaptureCount > 200 then
+                    return nil, "Closure capture sequence exceeds the 200-upvalue safety limit"
+                end
+            end
             for CaptureIndex = 1, CaptureCount do
                 local CaptureInstruction = Instructions[InstructionIndex + CaptureIndex]
-                if not CaptureInstruction or CaptureInstruction.Name ~= "CAPTURE" then
-                    return nil, "Nested closure capture sequence is incomplete"
-                end
                 if CaptureInstruction.A == 0 or CaptureInstruction.A == 1 then
                     ChildCaptureNames[CaptureIndex] = GetReg(CaptureInstruction.B)
                 elseif CaptureInstruction.A == 2 then
                     ChildCaptureNames[CaptureIndex] = CaptureNames[CaptureInstruction.B + 1] or Proto.DebugUpvalues[CaptureInstruction.B + 1] or ("Upvalue" .. tostring(CaptureInstruction.B + 1))
                 else
-                    return nil, "Unknown closure capture mode " .. tostring(CaptureInstruction.A)
+                    return nil, "Unknown closure capture mode " .. tostring(CaptureInstruction.A) .. " at PC " .. tostring(CaptureInstruction.PC)
                 end
+            end
+            for CaptureIndex = CaptureCount + 1, ExpectedCaptureCount do
+                ChildCaptureNames[CaptureIndex] = ChildProto.DebugUpvalues[CaptureIndex] or ("Upvalue" .. tostring(CaptureIndex))
             end
             local ChildParams = {}
             local ChildUsedNames = {}
@@ -1733,7 +1741,8 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
             WriteReg(A, FunctionExpression, PC)
             InstructionIndex = InstructionIndex + CaptureCount
         elseif Name == "CAPTURE" then
-            return nil, "Unexpected CAPTURE instruction outside a closure"
+            local PreviousInstruction = Instructions[InstructionIndex - 1]
+            return nil, "Unmatched CAPTURE at PC " .. tostring(Instruction.PC) .. " after " .. tostring(PreviousInstruction and PreviousInstruction.Name or "function entry") .. " at PC " .. tostring(PreviousInstruction and PreviousInstruction.PC or -1)
         elseif Name == "SETLIST" then
             local StartIndex = (Aux or 0) + 1
             if C == 0 then
@@ -1887,7 +1896,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.16",
+    Version = "0.3.0-beta.17",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
