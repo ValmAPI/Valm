@@ -818,7 +818,7 @@ end
 local function AddReadableSpacing(SourceLines)
     local SpacedLines = {}
     local InsideTopLevelFunction = false
-    for _, Line in ipairs(SourceLines) do
+    for LineIndex, Line in ipairs(SourceLines) do
         local IsTopLevel = Line ~= "" and not Line:match("^%s")
         local IsFunctionStart = IsTopLevel and (
             Line:match("^[%a_][%w_]*%s*=%s*function%s*%(")
@@ -826,7 +826,17 @@ local function AddReadableSpacing(SourceLines)
             or Line:match("^function%s+[%a_][%w_%.:]*%s*%(")
             or Line:match("^local%s+function%s+[%a_][%w_]*%s*%(")
         )
-        if IsFunctionStart and #SpacedLines > 0 and SpacedLines[#SpacedLines] ~= "" then
+        local NextLine = SourceLines[LineIndex + 1]
+        local NextFunctionName = NextLine and NextLine:match("^([%a_][%w_]*)%s*=%s*function%s*%(")
+        local DeclaredFunctionName = Line:match("^local%s+([%a_][%w_]*)%s*$")
+        local IsFunctionForwardDeclaration = IsTopLevel and DeclaredFunctionName ~= nil and DeclaredFunctionName == NextFunctionName
+        local PreviousLine = SourceLines[LineIndex - 1]
+        local PreviousDeclarationName = PreviousLine and PreviousLine:match("^local%s+([%a_][%w_]*)%s*$")
+        local FunctionName = Line:match("^([%a_][%w_]*)%s*=%s*function%s*%(")
+        local HasAttachedDeclaration = FunctionName ~= nil and PreviousDeclarationName == FunctionName
+        if (IsFunctionStart and not HasAttachedDeclaration or IsFunctionForwardDeclaration)
+            and #SpacedLines > 0
+            and SpacedLines[#SpacedLines] ~= "" then
             SpacedLines[#SpacedLines + 1] = ""
         end
         if Line ~= "" or SpacedLines[#SpacedLines] ~= "" then
@@ -2055,7 +2065,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.22",
+    Version = "0.3.0-beta.23",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
