@@ -772,6 +772,42 @@ local function CountDeclaredSourceIdentifiers(Source, DeclaredNames)
     end
     return Counts
 end
+local function GetFirstIdentifierLines(SourceLines, DeclaredNames)
+    local FirstLines = {}
+    for LineIndex, Line in ipairs(SourceLines) do
+        local Index = 1
+        while Index <= #Line do
+            local Character = Line:sub(Index, Index)
+            if Character == string.char(34) then
+                Index = Index + 1
+                while Index <= #Line do
+                    local Current = Line:sub(Index, Index)
+                    if Current == string.char(92) then
+                        Index = Index + 2
+                    elseif Current == string.char(34) then
+                        Index = Index + 1
+                        break
+                    else
+                        Index = Index + 1
+                    end
+                end
+            elseif Character:match("[%a_]") then
+                local StartIndex = Index
+                Index = Index + 1
+                while Index <= #Line and Line:sub(Index, Index):match("[%w_]") do
+                    Index = Index + 1
+                end
+                local Name = Line:sub(StartIndex, Index - 1)
+                if DeclaredNames[Name] and not FirstLines[Name] then
+                    FirstLines[Name] = LineIndex
+                end
+            else
+                Index = Index + 1
+            end
+        end
+    end
+    return FirstLines
+end
 local function OptimizeSource(DeclarationNames, SourceLines)
     local DeclaredNames = {}
     local Body = {}
@@ -793,11 +829,12 @@ local function OptimizeSource(DeclarationNames, SourceLines)
                 local LookaheadEnd = math.min(#Body, Index + MaxOptimizationLookahead)
                 for CandidateIndex = Index + 1, LookaheadEnd do
                     local CandidateLine = Body[CandidateIndex]
-                    if CandidateLine == false then
-                        continue
-                    end
                     local CandidateIndent = CandidateLine:match("^(%s*)") or ""
                     if CandidateIndent ~= Indent then
+                        Blocked = true
+                        break
+                    end
+                    if CandidateLine:find("\n", 1, true) then
                         Blocked = true
                         break
                     end
@@ -860,11 +897,25 @@ local function OptimizeSource(DeclarationNames, SourceLines)
     if #CompactBody > 0 and CompactBody[#CompactBody]:match("^%s*return%s*$") then
         table.remove(CompactBody)
     end
+    local FirstLines = GetFirstIdentifierLines(CompactBody, DeclaredNames)
+    local HoistedDeclarations = {}
+    for LineIndex, Line in ipairs(CompactBody) do
+        local Indent, Target, Expression = ParseSimpleAssignment(Line)
+        if Target
+            and DeclaredNames[Target]
+            and FirstLines[Target] == LineIndex
+            and Indent == ""
+            and not Expression:find("\n", 1, true)
+            and CountSourceIdentifier(Expression, Target) == 0 then
+            CompactBody[LineIndex] = "local " .. Target .. " = " .. Expression
+            HoistedDeclarations[Target] = true
+        end
+    end
     local BodyText = table.concat(CompactBody, "\n")
     local Counts = CountDeclaredSourceIdentifiers(BodyText, DeclaredNames)
     local KeptDeclarations = {}
     for _, Name in ipairs(DeclarationNames) do
-        if (Counts[Name] or 0) > 0 then
+        if (Counts[Name] or 0) > 0 and not HoistedDeclarations[Name] then
             KeptDeclarations[#KeptDeclarations + 1] = Name
         end
     end
@@ -968,7 +1019,23 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         return Name
     end
     local function WriteReg(Register, Expression, PC, KnownValue, IsKnown, ExpressionValue)
+        local WasDeclared = Declared[Register] == true
         local Name = DeclareRegister(Register, PC)
+        if not WasDeclared and Name:match("^Local%d+$") then
+            local SuggestedName = InferRegisterName(Expression)
+            if SuggestedName then
+                UsedNames[Name] = nil
+                local InferredName = GetUniqueName(SuggestedName)
+                Registers[Register] = InferredName
+                for DeclarationIndex, DeclarationName in ipairs(TopDeclarations) do
+                    if DeclarationName == Name then
+                        TopDeclarations[DeclarationIndex] = InferredName
+                        break
+                    end
+                end
+                Name = InferredName
+            end
+        end
         HighestRegister = math.max(HighestRegister, Register)
         RegisterExpressions[Register] = ExpressionValue or Expression
         KnownValueFlags[Register] = IsKnown == true
@@ -1083,6 +1150,51 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         UsedNames[Name] = true
         return Name
     end
+    local function InferRegisterName(Expression)
+        local ServiceName = Expression:match('GetService%("([^"]+)"%)')
+        if ServiceName then
+            return PascalCase(ServiceName)
+        end
+        local RequiredName = Expression:match('WaitForChild%("([^"]+)"%)')
+            or Expression:match('FindFirstChild%("([^"]+)"%)')
+        if RequiredName and Expression:match("^require%(") then
+            return PascalCase(RequiredName)
+        end
+        if RequiredName and (Expression:match("^script:WaitForChild%(") or Expression:match("^script:FindFirstChild%(")) then
+            return PascalCase(RequiredName)
+        end
+        local CreatedClass = Expression:match('Instance%.new%("([^"]+)"%)')
+        if CreatedClass then
+            return PascalCase(CreatedClass)
+        end
+        if Expression == "UserSettings()" then
+            return "UserSettings"
+        end
+        if Expression:match("^math%.abs%(") then
+            return "Magnitude"
+        end
+        if Expression:match("^math%.clamp%(") then
+            return "ClampedValue"
+        end
+        if Expression:match("^table%.clone%(") then
+            return "ClonedTable"
+        end
+        if Expression:match("^table%.create%(") then
+            return "NewTable"
+        end
+        if Expression:match("^function%(") then
+            return "Callback"
+        end
+        local PropertyName = Expression:match("^%w[%w_%.]*%.([%a_][%w_]*)$")
+        if PropertyName and PropertyName ~= "Parent" then
+            return PascalCase(PropertyName)
+        end
+        if Expression:match(":Connect%(") then
+            return "Connection"
+        end
+        return nil
+    end
+
     local Instructions = Proto.Instructions
     local InstructionIndexByPc = {}
     for InstructionIndex, Instruction in ipairs(Instructions) do
@@ -1896,7 +2008,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.17",
+    Version = "0.3.0-beta.18",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
