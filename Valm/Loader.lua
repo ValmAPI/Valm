@@ -34389,7 +34389,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             Description.Position = UDim2.fromOffset(12, 31)
             Description.Size = UDim2.new(1, -24, 0, 25)
             Description.Font = Enum.Font.Gotham
-            Description.Text = "RS + Workspace · set script limit to 0 for all discovered"
+            Description.Text = "RS + Workspace · source + bytecode · 0 = all"
             Description.TextColor3 = MutedColor
             Description.TextSize = 11
             Description.TextWrapped = true
@@ -34569,6 +34569,19 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             local WaitingForSnapshot = false
             local ScanRootsSummary = ""
             local ScanTruncated = false
+            local BytecodeScannedCount = 0
+            local BytecodeScanFailedCount = 0
+            local BytecodePathsFound = 0
+            local BytecodeRemoteMarkerScripts = 0
+            local BytecodeScanNoticeShown = false
+            local BytecodeApi = nil
+            local BytecodeApiError = nil
+            local BytecodeApiChecked = false
+            local BytecodeProviders = {}
+            local BytecodeProvidersError = nil
+            local BytecodeProvidersChecked = false
+            local ServerRootNames = {"ServerScriptService", "ServerStorage"}
+            local RemoteMethodNames = {"FireServer", "InvokeServer", "FireAllClients", "InvokeClient", "OnServerEvent", "OnServerInvoke"}
 
             local function PutStatus(Value)
                 StatusLabel.Text = "Status: " .. tostring(Value)
@@ -35598,11 +35611,163 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 end
             end
 
+            local function GetBytecodeScannerApi()
+                if not BytecodeApiChecked then
+                    BytecodeApiChecked = true
+                    local Api, ApiError = LoadD()
+                    if type(Api) == "table" and type(Api.Parse) == "function" then
+                        BytecodeApi = Api
+                    else
+                        BytecodeApiError = tostring(ApiError or "The native bytecode parser is unavailable")
+                    end
+                end
+                return BytecodeApi, BytecodeApiError
+            end
+
+            local function GetBytecodeScannerProviders()
+                if not BytecodeProvidersChecked then
+                    BytecodeProvidersChecked = true
+                    local SharedEnv = _G
+                    if type(getgenv) == "function" then
+                        local EnvironmentSuccess, EnvironmentResult = pcall(getgenv)
+                        if EnvironmentSuccess and type(EnvironmentResult) == "table" then
+                            SharedEnv = EnvironmentResult
+                        end
+                    end
+                    local SeenProviders = {}
+                    local function AddProvider(Provider)
+                        if type(Provider) == "function" and not SeenProviders[Provider] then
+                            SeenProviders[Provider] = true
+                            BytecodeProviders[#BytecodeProviders + 1] = Provider
+                        end
+                    end
+                    AddProvider(type(RuntimeEnv) == "table" and RuntimeEnv.getscriptbytecode or nil)
+                    AddProvider(SharedEnv and SharedEnv.getscriptbytecode or nil)
+                    AddProvider(GetGlobal("getscriptbytecode"))
+                    AddProvider(type(RuntimeEnv) == "table" and RuntimeEnv.dumpstring or nil)
+                    AddProvider(SharedEnv and SharedEnv.dumpstring or nil)
+                    AddProvider(GetGlobal("dumpstring"))
+                    if #BytecodeProviders == 0 then
+                        BytecodeProvidersError = "No getscriptbytecode or dumpstring provider is available"
+                    end
+                end
+                return BytecodeProviders, BytecodeProvidersError
+            end
+
+            local function ScanBytecodeReferences(Object, SourceName, SourceCode)
+                local Api, ApiError = GetBytecodeScannerApi()
+                if not Api then
+                    return nil, nil, ApiError
+                end
+                local Providers, ProviderError = GetBytecodeScannerProviders()
+                if #Providers == 0 then
+                    return nil, nil, ProviderError or "No bytecode provider is available"
+                end
+                local ProviderFailures = {}
+                for ProviderIndex, Provider in ipairs(Providers) do
+                    local CaptureSuccess, Bytecode = pcall(Provider, Object)
+                    if CaptureSuccess and type(Bytecode) == "string" and #Bytecode >= 3 then
+                        local BytecodeVersion = string.byte(Bytecode, 1)
+                        local MinimumVersion = tonumber(Api.BytecodeVersionMin) or 3
+                        local MaximumVersion = tonumber(Api.BytecodeVersionMax) or 14
+                        if BytecodeVersion and BytecodeVersion >= MinimumVersion and BytecodeVersion <= MaximumVersion then
+                            local ParseSuccess, Parsed = pcall(Api.Parse, Bytecode)
+                            if ParseSuccess and type(Parsed) == "table" then
+                                local StringSeen = {}
+                                local PathSeen = {}
+                                local BytecodePaths = {}
+                                local RemoteMethodFlags = {}
+                                local StringIterations = 0
+
+                                local function ProcessString(Value)
+                                    if type(Value) ~= "string" or Value == "" or StringSeen[Value] then
+                                        return
+                                    end
+                                    StringSeen[Value] = true
+                                    StringIterations = StringIterations + 1
+                                    for _, MethodName in ipairs(RemoteMethodNames) do
+                                        if Value:find(MethodName, 1, true) then
+                                            RemoteMethodFlags[MethodName] = true
+                                        end
+                                    end
+                                    for _, RootName in ipairs(ServerRootNames) do
+                                        for PathValue in Value:gmatch(RootName .. "%.([%w_]+[%w_%.]*)") do
+                                            local CleanPath = PathValue:gsub("%.+$", "")
+                                            if CleanPath ~= "" and not CleanPath:find("%.%.") then
+                                                local Parts = {}
+                                                local ValidPath = true
+                                                for Segment in CleanPath:gmatch("[^%.]+") do
+                                                    if #Segment > 128 then
+                                                        ValidPath = false
+                                                        break
+                                                    end
+                                                    Parts[#Parts + 1] = Segment
+                                                end
+                                                if ValidPath and #Parts >= 2 then
+                                                    local Key = RootName .. "\0" .. table.concat(Parts, "\0")
+                                                    if not PathSeen[Key] then
+                                                        PathSeen[Key] = true
+                                                        BytecodePaths[#BytecodePaths + 1] = {
+                                                            RootName = RootName,
+                                                            Parts = Parts,
+                                                            Path = RootName .. "." .. table.concat(Parts, ".")
+                                                        }
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                    if StringIterations % 1024 == 0 then
+                                        task.wait()
+                                    end
+                                end
+
+                                for _, Value in ipairs(Parsed.Strings or {}) do
+                                    ProcessString(Value)
+                                end
+                                for _, Proto in ipairs(Parsed.Protos or {}) do
+                                    for _, Constant in ipairs(Proto.Constants or {}) do
+                                        if type(Constant) == "table" and Constant.Kind == "String" then
+                                            ProcessString(Constant.Value)
+                                        end
+                                    end
+                                end
+
+                                table.sort(BytecodePaths, function(Left, Right)
+                                    return Left.Path < Right.Path
+                                end)
+                                for _, Entry in ipairs(BytecodePaths) do
+                                    AddReference(Entry.RootName, Entry.Parts, SourceName .. " [bytecode]", SourceCode, false)
+                                end
+
+                                local RemoteMarkers = {}
+                                for _, MethodName in ipairs(RemoteMethodNames) do
+                                    if RemoteMethodFlags[MethodName] then
+                                        RemoteMarkers[#RemoteMarkers + 1] = MethodName
+                                    end
+                                end
+                                return #BytecodePaths, RemoteMarkers, nil
+                            end
+                            ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " bytecode parse failed: " .. tostring(Parsed)
+                        else
+                            ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " returned an unsupported bytecode version"
+                        end
+                    elseif CaptureSuccess then
+                        ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " returned empty or invalid bytecode"
+                    else
+                        ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " failed: " .. tostring(Bytecode)
+                    end
+                end
+                return nil, nil, table.concat(ProviderFailures, " | ")
+            end
+
             local function ResetScan()
                 OutputLines = {
                     Header,
                     "RS AND WORKSPACE ONLY..!",
                     "Uses YSS Scanner",
+                    "Source and bytecode constants are scanned for server-service references.",
+                    "Remote-method markers are static indicators; no remotes are invoked.",
                     "Only matching referenced functions are reconstructed; full source cloning is skipped.",
                     "Reference-derived objects are not guaranteed to match original server source."
                 }
@@ -35613,6 +35778,11 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 WorkspaceScriptsFound = 0
                 ReplicatedStorageScriptsFound = 0
                 FailedCount = 0
+                BytecodeScannedCount = 0
+                BytecodeScanFailedCount = 0
+                BytecodePathsFound = 0
+                BytecodeRemoteMarkerScripts = 0
+                BytecodeScanNoticeShown = false
                 ReconstructedObjectSeen = {}
             end
 
@@ -35737,6 +35907,25 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
                             local ItemStart = os.clock()
                             local DecompiledSource, DecompileError = DecompileForReconstruction(Object)
+                            local BytecodeSource = IsValidDecompile(DecompiledSource) and DecompiledSource or nil
+                            local BytecodePathCount, BytecodeRemoteMarkers, BytecodeScanError = ScanBytecodeReferences(Object, SourceName, BytecodeSource)
+                            if BytecodeScanError then
+                                BytecodeScanFailedCount = BytecodeScanFailedCount + 1
+                                if not BytecodeScanNoticeShown then
+                                    BytecodeScanNoticeShown = true
+                                    AddOutput("BYTECODE SCAN NOTICE: " .. tostring(BytecodeScanError):sub(1, 220))
+                                end
+                            else
+                                BytecodeScannedCount = BytecodeScannedCount + 1
+                                BytecodePathsFound = BytecodePathsFound + BytecodePathCount
+                                if BytecodePathCount > 0 then
+                                    AddOutput("BYTECODE PATH CONSTANTS: " .. tostring(BytecodePathCount) .. " | " .. SourceName)
+                                end
+                                if #BytecodeRemoteMarkers > 0 then
+                                    BytecodeRemoteMarkerScripts = BytecodeRemoteMarkerScripts + 1
+                                    AddOutput("BYTECODE REMOTE METHOD MARKERS: " .. table.concat(BytecodeRemoteMarkers, ", ") .. " | " .. SourceName)
+                                end
+                            end
 
                             if IsValidDecompile(DecompiledSource) then
                                 local SourceSuccess, SourceError = pcall(ScanSource, DecompiledSource, SourceName)
@@ -35777,6 +35966,10 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         AddOutput("Requested script limit: " .. (RequestedScriptLimit == 0 and "all discovered" or tostring(RequestedScriptLimit)))
                         AddOutput("Game objects visited: " .. tostring(ObjectCount))
                         AddOutput("Scripts with readable source: " .. tostring(DecompiledCount))
+                        AddOutput("Scripts with parsed bytecode: " .. tostring(BytecodeScannedCount))
+                        AddOutput("Bytecode scan failures: " .. tostring(BytecodeScanFailedCount))
+                        AddOutput("Paths found in bytecode constants: " .. tostring(BytecodePathsFound))
+                        AddOutput("Scripts with remote-method markers: " .. tostring(BytecodeRemoteMarkerScripts))
                         AddOutput("Objects Reconstructed: " .. tostring(ReferenceObjectsCreated))
                         AddOutput("Workspace scripts discovered and analyzed: " .. tostring(WorkspaceScriptsFound))
                         AddOutput("ReplicatedStorage scripts discovered and analyzed: " .. tostring(ReplicatedStorageScriptsFound))
@@ -35786,11 +35979,12 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         AddOutput("Output: ServerScriptService.VD Reconst")
                         AddOutput("Reference layout: VD Reconst.ServerScriptService and VD Reconst.ServerStorage")
                         AddOutput("Reference-derived objects are not guaranteed to match original server source.")
+                        AddOutput("Remote method markers are static indicators only; no remotes were invoked.")
 
                         AddOutput("")
-                        AddOutput("SERVER-SERVICE REFERENCES FOUND IN ACCESSIBLE SCRIPTS")
+                        AddOutput("SERVER-SERVICE REFERENCES FOUND IN ACCESSIBLE SOURCE AND BYTECODE")
                         if #FoundPaths == 0 then
-                            AddOutput("No static ServerStorage or ServerScriptService paths were identified.")
+                            AddOutput("No static ServerStorage or ServerScriptService paths were identified in source or bytecode constants.")
                         else
                             for _, Entry in ipairs(FoundPaths) do
                                 local State = Entry.Created and "created" or "not created: " .. tostring(Entry.Result)
