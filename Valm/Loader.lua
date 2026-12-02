@@ -36043,6 +36043,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 Open = false,
                 OnClick = function(IsOpen)
                     Panel.Visible = IsOpen
+                    Title.Text = "Script Reconstructor."
                 end
             })
             RemoteScannerApp = Main.CreateApp({
@@ -36051,6 +36052,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 Open = false,
                 OnClick = function(IsOpen)
                     Panel.Visible = IsOpen
+                    Title.Text = "XPCALL Remote Scanner."
                 end
             })
 
