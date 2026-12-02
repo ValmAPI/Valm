@@ -815,6 +815,35 @@ local function GetFirstIdentifierLines(SourceLines, DeclaredNames)
     end
     return FirstLines
 end
+local function AddReadableSpacing(SourceLines)
+    local SpacedLines = {}
+    local InsideTopLevelFunction = false
+    for _, Line in ipairs(SourceLines) do
+        local IsTopLevel = Line ~= "" and not Line:match("^%s")
+        local IsFunctionStart = IsTopLevel and (
+            Line:match("^[%a_][%w_]*%s*=%s*function%s*%(")
+            or Line:match("^local%s+[%a_][%w_]*%s*=%s*function%s*%(")
+            or Line:match("^function%s+[%a_][%w_%.:]*%s*%(")
+            or Line:match("^local%s+function%s+[%a_][%w_]*%s*%(")
+        )
+        if IsFunctionStart and #SpacedLines > 0 and SpacedLines[#SpacedLines] ~= "" then
+            SpacedLines[#SpacedLines + 1] = ""
+        end
+        if Line ~= "" or SpacedLines[#SpacedLines] ~= "" then
+            SpacedLines[#SpacedLines + 1] = Line
+        end
+        if IsFunctionStart then
+            InsideTopLevelFunction = true
+        elseif InsideTopLevelFunction and IsTopLevel and Line:match("^end%s*$") then
+            SpacedLines[#SpacedLines + 1] = ""
+            InsideTopLevelFunction = false
+        end
+    end
+    while #SpacedLines > 0 and SpacedLines[#SpacedLines] == "" do
+        table.remove(SpacedLines)
+    end
+    return SpacedLines
+end
 local function OptimizeSource(DeclarationNames, SourceLines)
     local DeclaredNames = {}
     local Body = {}
@@ -941,10 +970,13 @@ local function OptimizeSource(DeclarationNames, SourceLines)
         end
         Result[#Result + 1] = "local " .. table.concat(DeclarationGroup, ", ")
     end
+    if #KeptDeclarations > 0 and #CompactBody > 0 then
+        Result[#Result + 1] = ""
+    end
     for _, Line in ipairs(CompactBody) do
         Result[#Result + 1] = Line
     end
-    return table.concat(Result, "\n")
+    return table.concat(AddReadableSpacing(Result), "\n")
 end
 
 local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, Depth)
@@ -2023,7 +2055,7 @@ local function FindBytefall()
 end
 local ValmDecompiler = {
     Name = "Valm Decompiler",
-    Version = "0.3.0-beta.21",
+    Version = "0.3.0-beta.22",
     BytecodeVersionMin = BytecodeVersionMin,
     BytecodeVersionMax = BytecodeVersionMax,
     BytefallFallback = nil,
