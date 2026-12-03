@@ -228,3 +228,15 @@ A failed native reconstruction does not necessarily mean the target is invalid. 
 ## Credits and redistribution
 
 Valm Decompiler is part of the Valm project. Retain the project name and attribution when redistributing the module or documentation. Check the repository's license and permissions before redistributing modified copies.
+
+
+## Organized module distribution
+
+The standalone module is mirrored in `Modules/` with a readable source file and a minified build. The `SSS Reconstruction/` folder contains the standalone `ValmSV` reconstruction module and its integration notes. The original `ValmX/ValmDecompiler` path is retained for compatibility.
+
+- `Modules/ValmDecompiler.lua` — readable standalone source.
+- `Modules/ValmDecompiler.min.lua` — compressed build with the same token stream.
+- `Modules/ValmSV.lua` — standalone server-script reconstruction module.
+- `Modules/ValmSV.Integration.lua` — host integration example.
+
+SSS reconstruction only works when the active runtime exposes the relevant script instances and its direct executor `decompile()` function returns source. It does not bypass server/client permissions or modify the authoritative server.
