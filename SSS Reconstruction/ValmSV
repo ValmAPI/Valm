@@ -402,14 +402,12 @@ function ValmSV.Run(Context)
     local MaxVisitedObjects = math.max(1, tonumber(Context.MaxVisitedObjects) or 85000)
     local MaxScriptObjects = math.max(1, tonumber(Context.MaxScriptObjects) or 1800)
     local YieldEvery = math.max(1, tonumber(Context.YieldEvery) or 250)
-    local MaxOutputLines = math.max(20, tonumber(Context.MaxOutputLines) or 220)
     local RootCache = {}
     local SeenObjects = {}
     local SeenPaths = {}
     local ScriptObjects = {}
     local References = {}
     local ReferenceSet = {}
-    local OutputCount = 0
     local ObjectCount = 0
     local FailedCount = 0
     local DecompiledCount = 0
@@ -420,10 +418,7 @@ function ValmSV.Run(Context)
     local ServerRootCounts = {ServerStorage = 0, ServerScriptService = 0}
     local Truncated = false
     local function AddOutput(Message)
-        OutputCount += 1
-        if OutputCount <= MaxOutputLines then
-            Emit(Context, Message)
-        end
+        Emit(Context, Message)
     end
     AddOutput("ValmSV " .. ValmSV.Version .. " · direct executor decompile only")
     AddOutput("Recovered source is copied into local VD Reconst folders. The live server is not modified.")
