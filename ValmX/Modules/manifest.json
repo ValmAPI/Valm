@@ -1,0 +1,17 @@
+{
+  "Name": "Valm Module Distribution",
+  "Version": "1.0.0",
+  "Source": "ValmX/ValmDecompiler",
+  "Files": {
+    "ValmDecompiler.lua": "Readable source mirror",
+    "ValmDecompiler.min.lua": "Token-preserving minified source",
+    "ValmSV.lua": "Standalone SSS reconstruction module",
+    "ValmSV.Integration.lua": "Host integration adapter"
+  },
+  "SourceBytes": 104228,
+  "MinifiedBytes": 75461,
+  "ReductionPercent": 27.6,
+  "MinifierVerification": "Token stream preserved with numeric-concatenation spacing guard",
+  "SSSVersion": "1.0.0",
+  "RuntimeTesting": "Not performed in a Roblox executor"
+}
