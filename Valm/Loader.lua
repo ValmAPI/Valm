@@ -1,6 +1,6 @@
 --[[
 	Valm Dex
-	Version 3.6.236
+	Version 3.6.271
 	
 	Credits:
 	- Babyoutmoon (The Creator of Dex itself)
@@ -9,8 +9,7 @@
   - AI (ChatGPT) I love you too
 
   Note:
-    Valm Decompiler is not NATIVE.
-    We name it VDN because idk?
+    Valm Decompiler is the primary Valm Dex decompilation engine.
 
      ██▒   █▓ ▄▄▄       ██▓     ███▄ ▄███▓
 ▓██░   █▒▒████▄    ▓██▒    ▓██▒▀█▀ ██▒
@@ -73,18 +72,19 @@ local function GetExec()
 end
 
 local DecompileN = type(GetGlobal("decompile")) == "function" and GetGlobal("decompile") or nil
-local VApiVersion = "0.3.0-beta.24"
+local VApiVersion = "0.3.0-beta.29"
+local UpstreamApiVersion = "0.3.0-beta.24"
 local VApi
 local Fallback
 local VState = "idle"
 local VError
 local LastWarning
-local DecompNames = {"Valm Decompiler", "ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant", "Native"}
+local DecompNames = {"Valm Decompiler", "ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant"}
 local DecompNameSet = {}
 for _, DecompilerName in ipairs(DecompNames) do
     DecompNameSet[DecompilerName] = true
 end
-local DefaultFallbacks = {"Valm Decompiler", "ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant", "Native"}
+local DefaultFallbacks = {"Valm Decompiler", "ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant"}
 local FallbackSlotCount = #DecompNames - 1
 local function GetDecompOrder(DecompilerSettings)
     DecompilerSettings = type(DecompilerSettings) == "table" and DecompilerSettings or {}
@@ -136,12 +136,12 @@ local function SetStatus(Key, Value)
     end
 end
 local function WarnFailure(Failure)
-    local ErrorText = tostring(Failure or "unknown native error")
+    local ErrorText = tostring(Failure or "unknown decompiler error")
     SetStatus("LastNativeError", ErrorText)
     if LastWarning ~= ErrorText then
         LastWarning = ErrorText
         if type(warn) == "function" then
-            pcall(warn, "[Valm Decompiler] Native reconstruction failed: " .. ErrorText .. ". The configured fallback chain will be attempted next.")
+            pcall(warn, "[Valm Decompiler] Reconstruction failed: " .. ErrorText .. ". The configured fallback chain will be attempted next.")
         end
     end
 end
@@ -188,10 +188,9 @@ local function LoadD()
         if type(Compiler) ~= "function" then
             error("loadstring is unavailable")
         end
-        local LoaderCommit = "f312b37a635cee8bacd572899ca6168d198b68e3"
-        local LoaderUrl = "https://raw.githubusercontent.com/ValmAPI/Valm/" .. LoaderCommit .. "/ValmX/ValmDecompiler"
-        local BackupLoaderUrl = "https://github.com/ValmAPI/Valm/raw/" .. LoaderCommit .. "/ValmX/ValmDecompiler"
-        local MirrorLoaderUrl = "https://raw.githubusercontent.com/ValmAPI/Valm/" .. LoaderCommit .. "/ValmX/ValmDecompiler?download=1"
+        local LoaderUrl = "https://raw.githubusercontent.com/ValmAPI/Valm/refs/heads/main/ValmX/ValmDecompiler"
+        local BackupLoaderUrl = "https://github.com/ValmAPI/Valm/raw/refs/heads/main/ValmX/ValmDecompiler"
+        local MirrorLoaderUrl = "https://raw.githubusercontent.com/ValmAPI/Valm/refs/heads/main/ValmX/ValmDecompiler?download=1"
         local function ValidateLoaderSource(Content, StatusCode)
             if type(Content) ~= "string" or Content == "" then
                 return nil, "The Valm Decompiler loader download was empty"
@@ -213,8 +212,8 @@ local function LoadD()
                 or not CleanContent:find("function ValmDecompiler.Decompile", 1, true) then
                 return nil, "The downloaded file is not the expected Valm Decompiler source"
             end
-            if not CleanContent:find('Version = "' .. VApiVersion .. '"', 1, true) then
-                return nil, "The downloaded Valm Decompiler source is not version " .. VApiVersion
+            if not CleanContent:find('Version = "' .. UpstreamApiVersion .. '"', 1, true) then
+                return nil, "The downloaded Valm Decompiler source is not the expected upstream version " .. UpstreamApiVersion
             end
             return CleanContent
         end
@@ -285,6 +284,321 @@ local function LoadD()
         if not ScriptSource then
             error(DownloadError or "Unable to download the Valm Decompiler source")
         end
+        local function ReplaceRequired(Content, Needle, Replacement, Label)
+            local StartIndex, EndIndex = Content:find(Needle, 1, true)
+            if not StartIndex then
+                if Content:find(Replacement, 1, true) then
+                    return Content
+                end
+                error("The upstream Valm Decompiler is missing the expected " .. Label .. " patch point")
+            end
+            return Content:sub(1, StartIndex - 1) .. Replacement .. Content:sub(EndIndex + 1)
+        end
+        ScriptSource = ReplaceRequired(
+            ScriptSource,
+            'Version = "' .. UpstreamApiVersion .. '"',
+            'Version = "' .. VApiVersion .. '"',
+            "version"
+        )
+        local OriginalDecoderSignature = [=[local function DecodeInstructions(Proto, OpcodeMultiplier)]=]
+        local RecoveredDecoderSignature = [=[local function DecodeInstructions(Proto, OpcodeMultiplier, AllowUnknownOpcodes)]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalDecoderSignature, RecoveredDecoderSignature, "tolerant bytecode decoder signature")
+        local OriginalDecoderSetup = [=[    local Instructions = {}
+    local PC = 1]=]
+        local RecoveredDecoderSetup = [=[    local Instructions = {}
+    Proto.UnknownOpcode = nil
+    Proto.UnknownRawOpcode = nil
+    Proto.UnknownOpcodePC = nil
+    Proto.DecodeComplete = true
+    Proto.KnownInstructionCount = 0
+    local PC = 1]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalDecoderSetup, RecoveredDecoderSetup, "decoder metadata")
+        local OriginalUnknownOpcode = [=[        local Name = OpcodeNames[Opcode + 1]
+        if not Name then
+            error("Unknown opcode " .. tostring(RawOpcode) .. " decoded as " .. tostring(Opcode) .. " at instruction " .. tostring(PC - 1), 0)
+        end]=]
+        local RecoveredUnknownOpcode = [=[        local Name = OpcodeNames[Opcode + 1]
+        if not Name then
+            if AllowUnknownOpcodes == true then
+                Proto.UnknownOpcode = Opcode
+                Proto.UnknownRawOpcode = RawOpcode
+                Proto.UnknownOpcodePC = PC - 1
+                Proto.DecodeComplete = false
+                break
+            end
+            error("Unknown opcode " .. tostring(RawOpcode) .. " decoded as " .. tostring(Opcode) .. " at instruction " .. tostring(PC - 1), 0)
+        end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalUnknownOpcode, RecoveredUnknownOpcode, "unknown opcode boundary recovery")
+        local OriginalDecoderReturn = [=[    Proto.Instructions = Instructions
+    Proto.OpcodeMultiplier = Multiplier
+    return Instructions]=]
+        local RecoveredDecoderReturn = [=[    Proto.Instructions = Instructions
+    Proto.OpcodeMultiplier = Multiplier
+    Proto.KnownInstructionCount = #Instructions
+    return Instructions]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalDecoderReturn, RecoveredDecoderReturn, "decoder instruction accounting")
+        local OriginalParseSignature = [=[local function ParseBytecode(Data)]=]
+        local RecoveredParseSignature = [=[local function ParseBytecode(Data, Options)]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalParseSignature, RecoveredParseSignature, "best-effort parser options")
+        local OriginalDecodeSelection = [=[    local OpcodeMultiplier = 1
+    local StandardDecodeSuccess, StandardDecodeError = pcall(function()
+        for _, Proto in ipairs(Protos) do
+            DecodeInstructions(Proto, 1)
+        end
+    end)
+    if not StandardDecodeSuccess then
+        local RobloxDecodeSuccess, RobloxDecodeError = pcall(function()
+            for _, Proto in ipairs(Protos) do
+                DecodeInstructions(Proto, 203)
+            end
+        end)
+        if not RobloxDecodeSuccess then
+            error("Standard Luau opcode decoding failed: " .. tostring(StandardDecodeError) .. " | Roblox opcode decoding failed: " .. tostring(RobloxDecodeError), 0)
+        end
+        OpcodeMultiplier = 203
+    end
+    LastOpcodeMultiplier = OpcodeMultiplier
+    return {Version = Version, TypeVersion = TypeVersion, Strings = Strings, Protos = Protos, MainProto = MainProto, MainProtoIndex = MainProtoIndex, TotalInstructions = TotalInstructions, OpcodeMultiplier = OpcodeMultiplier}]=]
+        local RecoveredDecodeSelection = [=[    local OpcodeMultiplier = 1
+    local PartialOpcodeRecovery = false
+    local StandardDecodeSuccess, StandardDecodeError = pcall(function()
+        for _, Proto in ipairs(Protos) do
+            DecodeInstructions(Proto, 1)
+        end
+    end)
+    if not StandardDecodeSuccess then
+        local RobloxDecodeSuccess, RobloxDecodeError = pcall(function()
+            for _, Proto in ipairs(Protos) do
+                DecodeInstructions(Proto, 203)
+            end
+        end)
+        if RobloxDecodeSuccess then
+            OpcodeMultiplier = 203
+        elseif Options and Options.BestEffortUnknownOpcodes == true then
+            local function DecodePartialCandidate(Multiplier)
+                local Candidate = {Multiplier = Multiplier, Score = 0, UnknownCount = 0, Prototypes = {}}
+                for ProtoIndex, Proto in ipairs(Protos) do
+                    local DecodeSuccess, DecodeResult = pcall(DecodeInstructions, Proto, Multiplier, true)
+                    if not DecodeSuccess then
+                        return nil, tostring(DecodeResult)
+                    end
+                    Candidate.Score = Candidate.Score + (Proto.KnownInstructionCount or #Proto.Instructions)
+                    if Proto.UnknownOpcode ~= nil then
+                        Candidate.UnknownCount = Candidate.UnknownCount + 1
+                    end
+                    Candidate.Prototypes[ProtoIndex] = {
+                        Instructions = Proto.Instructions,
+                        OpcodeMultiplier = Proto.OpcodeMultiplier,
+                        KnownInstructionCount = Proto.KnownInstructionCount,
+                        DecodeComplete = Proto.DecodeComplete,
+                        UnknownOpcode = Proto.UnknownOpcode,
+                        UnknownRawOpcode = Proto.UnknownRawOpcode,
+                        UnknownOpcodePC = Proto.UnknownOpcodePC
+                    }
+                end
+                return Candidate
+            end
+            local StandardCandidate, StandardCandidateError = DecodePartialCandidate(1)
+            local RobloxCandidate, RobloxCandidateError = DecodePartialCandidate(203)
+            local BestCandidate = StandardCandidate
+            if RobloxCandidate and (not BestCandidate
+                or RobloxCandidate.Score > BestCandidate.Score
+                or (RobloxCandidate.Score == BestCandidate.Score and RobloxCandidate.UnknownCount < BestCandidate.UnknownCount)) then
+                BestCandidate = RobloxCandidate
+            end
+            if not BestCandidate then
+                error("Standard Luau opcode decoding failed: " .. tostring(StandardDecodeError) .. " | Roblox opcode decoding failed: " .. tostring(RobloxDecodeError) .. " | Partial standard decoding failed: " .. tostring(StandardCandidateError) .. " | Partial Roblox decoding failed: " .. tostring(RobloxCandidateError), 0)
+            end
+            for ProtoIndex, Proto in ipairs(Protos) do
+                local SavedProto = BestCandidate.Prototypes[ProtoIndex]
+                Proto.Instructions = SavedProto.Instructions
+                Proto.OpcodeMultiplier = SavedProto.OpcodeMultiplier
+                Proto.KnownInstructionCount = SavedProto.KnownInstructionCount
+                Proto.DecodeComplete = SavedProto.DecodeComplete
+                Proto.UnknownOpcode = SavedProto.UnknownOpcode
+                Proto.UnknownRawOpcode = SavedProto.UnknownRawOpcode
+                Proto.UnknownOpcodePC = SavedProto.UnknownOpcodePC
+            end
+            OpcodeMultiplier = BestCandidate.Multiplier
+            PartialOpcodeRecovery = true
+        else
+            error("Standard Luau opcode decoding failed: " .. tostring(StandardDecodeError) .. " | Roblox opcode decoding failed: " .. tostring(RobloxDecodeError), 0)
+        end
+    end
+    LastOpcodeMultiplier = OpcodeMultiplier
+    return {Version = Version, TypeVersion = TypeVersion, Strings = Strings, Protos = Protos, MainProto = MainProto, MainProtoIndex = MainProtoIndex, TotalInstructions = TotalInstructions, OpcodeMultiplier = OpcodeMultiplier, PartialOpcodeRecovery = PartialOpcodeRecovery}]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalDecodeSelection, RecoveredDecodeSelection, "partial opcode decoder selection")
+        local OriginalParseApi = [=[function ValmDecompiler.Parse(Source)
+    local Bytecode = GetBytecode(Source)
+    YieldCounter = 0
+    return ParseBytecode(Bytecode)
+end]=]
+        local RecoveredParseApi = [=[function ValmDecompiler.Parse(Source, Options)
+    local Bytecode = GetBytecode(Source)
+    YieldCounter = 0
+    return ParseBytecode(Bytecode, Options)
+end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalParseApi, RecoveredParseApi, "parser options forwarding")
+        local OriginalInspectApi = [=[function ValmDecompiler.Inspect(Source)
+    local Success, Result = pcall(function()
+        local Parsed = ValmDecompiler.Parse(Source)]=]
+        local RecoveredInspectApi = [=[function ValmDecompiler.Inspect(Source, Options)
+    local Success, Result = pcall(function()
+        local InspectOptions = Options or {BestEffortUnknownOpcodes = true}
+        local Parsed = ValmDecompiler.Parse(Source, InspectOptions)]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalInspectApi, RecoveredInspectApi, "best-effort inspection")
+        local OriginalPrototypeSummary = [=[                UpvalueCount = Proto.NumUpvalues
+            }]=]
+        local RecoveredPrototypeSummary = [=[                UpvalueCount = Proto.NumUpvalues,
+                DecodeComplete = Proto.DecodeComplete ~= false,
+                KnownInstructionCount = Proto.KnownInstructionCount or #Proto.Instructions,
+                UnknownOpcode = Proto.UnknownOpcode,
+                UnknownRawOpcode = Proto.UnknownRawOpcode,
+                UnknownOpcodePC = Proto.UnknownOpcodePC
+            }]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalPrototypeSummary, RecoveredPrototypeSummary, "prototype recovery diagnostics")
+        local OriginalInspectReturn = [=[            Prototypes = PrototypeSummaries
+        }]=]
+        local RecoveredInspectReturn = [=[            Prototypes = PrototypeSummaries,
+            PartialOpcodeRecovery = Parsed.PartialOpcodeRecovery == true,
+            FullyDecoded = Parsed.PartialOpcodeRecovery ~= true
+        }]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalInspectReturn, RecoveredInspectReturn, "partial decode inspection status")
+        local OriginalDecompileParse = [=[        Parsed = ParseBytecode(Bytecode)
+        return ReconstructLinear(Parsed.MainProto, Parsed.Strings, Options, Parsed, {}, 0)]=]
+        local RecoveredDecompileParse = [=[        Parsed = ParseBytecode(Bytecode, Options)
+        return ReconstructLinear(Parsed.MainProto, Parsed.Strings, Options, Parsed, {}, 0)]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalDecompileParse, RecoveredDecompileParse, "decompile parser options")
+        local OriginalCacheRead = [=[Cached.OptionsKey == tostring(Options and Options.PascalCase ~= false)]=]
+        local RecoveredCacheRead = [=[Cached.OptionsKey == (tostring(Options and Options.PascalCase ~= false) .. ":" .. tostring(not Options or Options.PartialNestedFunctions ~= false) .. ":" .. tostring(Options and Options.BestEffortControlFlow == true) .. ":" .. tostring(Options and Options.BestEffortUnknownOpcodes == true))]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalCacheRead, RecoveredCacheRead, "complete decompile cache option key")
+        local OriginalCacheWrite = [=[OptionsKey = tostring(Options and Options.PascalCase ~= false)]=]
+        local RecoveredCacheWrite = [=[OptionsKey = tostring(Options and Options.PascalCase ~= false) .. ":" .. tostring(not Options or Options.PartialNestedFunctions ~= false) .. ":" .. tostring(Options and Options.BestEffortControlFlow == true) .. ":" .. tostring(Options and Options.BestEffortUnknownOpcodes == true)]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalCacheWrite, RecoveredCacheWrite, "complete decompile cache option storage")
+
+        local OriginalLinesBlock = [=[    local Lines = {}
+    local OutputBytes = 0]=]
+        local RecoveredLinesBlock = [=[    local Lines = {}
+    local ControlFlowWarnings = {}
+    if Proto.DecodeComplete == false then
+        ControlFlowWarnings[#ControlFlowWarnings + 1] = "Prototype " .. tostring(Proto.Index) .. " stopped at unsupported opcode " .. tostring(Proto.UnknownOpcode) .. " (raw " .. tostring(Proto.UnknownRawOpcode) .. ") at PC " .. tostring(Proto.UnknownOpcodePC) .. "; the remaining instructions in this prototype were not decoded"
+    end
+    local OutputBytes = 0]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalLinesBlock, RecoveredLinesBlock, "control-flow warning storage")
+        local OriginalConditionalJumpFailure = [=[            elseif TargetIndex <= InstructionIndex then
+                return nil, "Backward branch was not recognized as a structured loop"]=]
+        local RecoveredConditionalJumpFailure = [=[            elseif TargetIndex <= InstructionIndex then
+                if Options and Options.BestEffortControlFlow == true then
+                    ControlFlowWarnings[#ControlFlowWarnings + 1] = "Unstructured conditional backward branch at PC " .. tostring(Instruction.PC)
+                else
+                    return nil, "Backward branch was not recognized as a structured loop"
+                end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalConditionalJumpFailure, RecoveredConditionalJumpFailure, "conditional branch recovery")
+        local OriginalJumpFailures = [=[            elseif TargetIndex <= InstructionIndex then
+                return nil, "Unmatched backward jump at instruction " .. tostring(Instruction.PC)
+            elseif TargetIndex > InstructionIndex + 1 then
+                return nil, "Unmatched forward jump at instruction " .. tostring(Instruction.PC)]=]
+        local RecoveredJumpFailures = [=[            elseif TargetIndex <= InstructionIndex then
+                if Options and Options.BestEffortControlFlow == true then
+                    ControlFlowWarnings[#ControlFlowWarnings + 1] = "Unmatched backward jump at PC " .. tostring(Instruction.PC)
+                else
+                    return nil, "Unmatched backward jump at instruction " .. tostring(Instruction.PC)
+                end
+            elseif TargetIndex > InstructionIndex + 1 then
+                if Options and Options.BestEffortControlFlow == true then
+                    ControlFlowWarnings[#ControlFlowWarnings + 1] = "Unmatched forward jump at PC " .. tostring(Instruction.PC)
+                else
+                    return nil, "Unmatched forward jump at instruction " .. tostring(Instruction.PC)
+                end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalJumpFailures, RecoveredJumpFailures, "unstructured jump recovery")
+        local OriginalOutputReturn = [=[    if #Lines == 0 then
+        return ""
+    end
+    return OptimizeSource(TopDeclarations, Lines)]=]
+        local RecoveredOutputReturn = [=[    if #Lines == 0 then
+        if #ControlFlowWarnings > 0 then
+            local WarningText = table.concat(ControlFlowWarnings, "\n-- ")
+            return "--[[ Valm Decompiler: best-effort partial bytecode recovery. Review this prototype. ]]--\n\n-- " .. WarningText .. "\n-- No supported source instructions were available before the first recovery boundary."
+        end
+        return ""
+    end
+    local ReconstructedSource = OptimizeSource(TopDeclarations, Lines)
+    if #ControlFlowWarnings > 0 then
+        local WarningLines = {"--[[ Valm Decompiler: best-effort control-flow recovery was used. Some jumps were linearized and behavior may differ. ]]--"}
+        for _, Warning in ipairs(ControlFlowWarnings) do
+            WarningLines[#WarningLines + 1] = "-- " .. Warning
+        end
+        return table.concat(WarningLines, "\n") .. "\n\n" .. ReconstructedSource
+    end
+    return ReconstructedSource]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalOutputReturn, RecoveredOutputReturn, "partial control-flow output")
+        local OriginalNestedFailure = [=[            local ChildBody, ChildError = ReconstructLinear(ChildProto, Strings, Options, Parsed, ChildCaptureNames, CurrentDepth + 1)
+            if not ChildBody then
+                return nil, "Nested function reconstruction failed: " .. tostring(ChildError)
+            end]=]
+        local RecoveredNestedFailure = [=[            local ChildBody, ChildError = ReconstructLinear(ChildProto, Strings, Options, Parsed, ChildCaptureNames, CurrentDepth + 1)
+            if not ChildBody then
+                if not Options or Options.PartialNestedFunctions ~= false then
+                    local NestedFailure = "Valm could not reconstruct this nested function: " .. tostring(ChildError)
+                    ChildBody = "error(" .. Quote(NestedFailure) .. ", 0)"
+                else
+                    return nil, "Nested function reconstruction failed: " .. tostring(ChildError)
+                end
+            end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalNestedFailure, RecoveredNestedFailure, "nested-function recovery")
+        local OriginalAdvancedOpcodeFailure = [=[        elseif Name == "NEWCLASS" or Name == "CONSTRUCT" or Name == "FINCONSTRUCT" or Name == "NEWCLASSMEMBER" or Name == "GETPRIVATEFIELD" or Name == "SETPRIVATEFIELD" then
+            return nil, "Advanced opcode " .. Name .. " requires fallback reconstruction"
+        else
+            return nil, "Native reconstruction does not yet support " .. Name
+        end]=]
+        local RecoveredAdvancedOpcodeFailure = [=[        elseif Name == "NEWCLASS" or Name == "CONSTRUCT" or Name == "FINCONSTRUCT" or Name == "NEWCLASSMEMBER" or Name == "GETPRIVATEFIELD" or Name == "SETPRIVATEFIELD" then
+            if Options and Options.BestEffortUnknownOpcodes == true then
+                ControlFlowWarnings[#ControlFlowWarnings + 1] = "Unsupported advanced opcode " .. Name .. " at PC " .. tostring(Instruction.PC)
+                if Name == "NEWCLASS" or Name == "CONSTRUCT" or Name == "GETPRIVATEFIELD" then
+                    WriteReg(A, "nil", PC, nil, true)
+                end
+            else
+                return nil, "Advanced opcode " .. Name .. " requires fallback reconstruction"
+            end
+        else
+            if Options and Options.BestEffortUnknownOpcodes == true then
+                ControlFlowWarnings[#ControlFlowWarnings + 1] = "Unsupported opcode " .. Name .. " at PC " .. tostring(Instruction.PC)
+                local NoResultOpcodes = {
+                    NOP = true, BREAK = true, SETGLOBAL = true, SETUPVAL = true, SETTABLE = true,
+                    SETTABLEKS = true, SETTABLEN = true, SETUDATAKS = true, RETURN = true,
+                    JUMP = true, JUMPBACK = true, JUMPX = true, FORNLOOP = true, FORGLOOP = true,
+                    FORNPREP = true, FORGPREP = true, FORGPREP_INEXT = true, FORGPREP_NEXT = true,
+                    FINCONSTRUCT = true, NEWCLASSMEMBER = true, SETPRIVATEFIELD = true,
+                    CLOSEUPVALS = true, PREPVARARGS = true, COVERAGE = true, NATIVECALL = true,
+                    FASTCALL = true, FASTCALL1 = true, FASTCALL2 = true, FASTCALL2K = true,
+                    FASTCALL3 = true, FASTPCALL = true, CAPTURE = true
+                }
+                if not NoResultOpcodes[Name] then
+                    WriteReg(A, "nil", PC, nil, true)
+                end
+            else
+                return nil, "Native reconstruction does not yet support " .. Name
+            end
+        end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalAdvancedOpcodeFailure, RecoveredAdvancedOpcodeFailure, "advanced opcode recovery")
+        local OriginalUnmatchedCapture = [=[        elseif Name == "CAPTURE" then
+            local PreviousInstruction = Instructions[InstructionIndex - 1]
+            return nil, "Unmatched CAPTURE at PC " .. tostring(Instruction.PC) .. " after " .. tostring(PreviousInstruction and PreviousInstruction.Name or "function entry") .. " at PC " .. tostring(PreviousInstruction and PreviousInstruction.PC or -1)]=]
+        local RecoveredUnmatchedCapture = [=[        elseif Name == "CAPTURE" then
+            local PreviousInstruction = Instructions[InstructionIndex - 1]
+            local CaptureFailure = "Unmatched CAPTURE at PC " .. tostring(Instruction.PC) .. " after " .. tostring(PreviousInstruction and PreviousInstruction.Name or "function entry") .. " at PC " .. tostring(PreviousInstruction and PreviousInstruction.PC or -1)
+            if Options and Options.BestEffortUnknownOpcodes == true then
+                ControlFlowWarnings[#ControlFlowWarnings + 1] = CaptureFailure
+            else
+                return nil, CaptureFailure
+            end]=]
+        ScriptSource = ReplaceRequired(ScriptSource, OriginalUnmatchedCapture, RecoveredUnmatchedCapture, "unmatched closure capture recovery")
+        ScriptSource = ReplaceRequired(
+            ScriptSource,
+            "\nreturn ValmDecompiler",
+            '\nValmDecompiler.RecoveryCapabilities = {PartialNestedFunctions = true, NestedFunctionFailureVisibility = true, BestEffortControlFlow = true, BestEffortUnknownOpcodes = true, PartialOpcodeDecoding = true, UpstreamBranch = "main"}\nreturn ValmDecompiler',
+            "recovery capability export"
+        )
         local CompileSuccess, LoaderChunk, CompileError = pcall(Compiler, ScriptSource, "ValmDecompiler")
         if not CompileSuccess then
             error("The Valm Decompiler loader compiler raised an error: " .. tostring(LoaderChunk))
@@ -333,17 +647,35 @@ local function LoadD()
     end
     return VApi
 end
+local function GetRuntimeRunContext(Object)
+    local Success, Context = pcall(function()
+        return (Object :: any).RunContext
+    end)
+    if Success then
+        return Context
+    end
+    return nil
+end
+
 local function VDecomp(ScriptInstance)
-    if typeof(ScriptInstance) == "Instance" then
-        local IsNormalScript = false
-        local RunContext = nil
-        local ContextSuccess = pcall(function()
-            IsNormalScript = ScriptInstance:IsA("Script")
-            if IsNormalScript then
-                RunContext = ScriptInstance.RunContext
-            end
-        end)
-        if ContextSuccess and IsNormalScript and RunContext ~= Enum.RunContext.Client then
+    if typeof(ScriptInstance) ~= "Instance" then
+        return nil, "Valm Decompiler requires a script Instance"
+    end
+    if not ScriptInstance:IsA("LuaSourceContainer") then
+        return nil, "Selected object is not a LuaSourceContainer"
+    end
+    local Current = ScriptInstance
+    for _ = 1, 128 do
+        local ParentSuccess, Parent = pcall(function() return Current.Parent end)
+        if not ParentSuccess or not Parent then break end
+        if Parent == game and (Current.Name == "ServerScriptService" or Current.Name == "ServerStorage") then
+            return nil, "Bytecode capture skipped: server-only containers are not available to the client"
+        end
+        Current = Parent
+    end
+    if ScriptInstance.ClassName == "Script" then
+        local RunContext = GetRuntimeRunContext(ScriptInstance)
+        if RunContext ~= Enum.RunContext.Client then
             return nil, "Bytecode capture skipped: executor requires Script.RunContext = Client"
         end
     end
@@ -378,56 +710,73 @@ local function VDecomp(ScriptInstance)
     if #BytecodeProviders == 0 then
         local Failure = "The executor does not expose getscriptbytecode or dumpstring"
         Api.LastError = Failure
+        Api.LastBytecodeDiagnostics = {Target = ScriptInstance:GetFullName(), Providers = {}, Error = Failure, InputMode = "ScriptInstance"}
         SetStatus("LastNativeError", Failure)
+        SetStatus("LastBytecodeDiagnostics", Api.LastBytecodeDiagnostics)
         return nil, Failure
     end
+    local ProviderFailures = {}
+    local ProviderUsed = nil
     local function GetBytecode(Target)
-        local ProviderFailures = {}
         for ProviderIndex, Provider in ipairs(BytecodeProviders) do
             local ProviderSuccess, Bytecode = pcall(Provider, Target)
             if ProviderSuccess and type(Bytecode) == "string" and #Bytecode >= 3 then
                 local BytecodeVersion = string.byte(Bytecode, 1)
                 if BytecodeVersion and BytecodeVersion >= Api.BytecodeVersionMin and BytecodeVersion <= Api.BytecodeVersionMax then
+                    ProviderUsed = ProviderIndex
+                    Api.LastBytecodeDiagnostics = {
+                        Target = ScriptInstance:GetFullName(),
+                        ProviderIndex = ProviderIndex,
+                        BytecodeVersion = BytecodeVersion,
+                        BytecodeLength = #Bytecode,
+                        InputMode = "ScriptInstance"
+                    }
                     return Bytecode
                 end
-                ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " returned an unsupported bytecode header"
+                ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " returned unsupported bytecode version " .. tostring(BytecodeVersion)
             elseif ProviderSuccess then
                 ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " returned empty or invalid bytecode"
             else
                 ProviderFailures[#ProviderFailures + 1] = "provider " .. tostring(ProviderIndex) .. " failed: " .. tostring(Bytecode)
             end
         end
-        error("All available bytecode providers failed: " .. table.concat(ProviderFailures, " | "), 0)
+        local Failure = "All available bytecode providers failed: " .. table.concat(ProviderFailures, " | ")
+        Api.LastError = Failure
+        error(Failure, 0)
     end
-    if type(Api.SetBytecodeProvider) == "function" then
-        local ProviderSuccess, ProviderError = pcall(Api.SetBytecodeProvider, GetBytecode)
-        if not ProviderSuccess then
-            Api.LastError = tostring(ProviderError)
-            SetStatus("LastNativeError", Api.LastError)
-            return nil, Api.LastError
-        end
-    end
-    local DecompOK, DecompiledSource, DecompileError = pcall(Api.Decompile, ScriptInstance, {PascalCase = true, SkipBytefallFallback = true})
-    if not DecompOK then
-        Api.LastError = "Native reconstruction raised an error: " .. tostring(DecompiledSource)
+    local ProviderSuccess, ProviderError = pcall(Api.SetBytecodeProvider, GetBytecode)
+    if not ProviderSuccess then
+        Api.LastError = tostring(ProviderError)
         SetStatus("LastNativeError", Api.LastError)
+        return nil, Api.LastError
+    end
+    local NativeOptions = {
+        PascalCase = true,
+        SkipBytefallFallback = true,
+        PartialNestedFunctions = true,
+        BestEffortControlFlow = true,
+        BestEffortUnknownOpcodes = true
+    }
+    local DecompOK, DecompiledSource, DecompileError = pcall(Api.Decompile, ScriptInstance, NativeOptions)
+    if not DecompOK then
+        Api.LastError = "Reconstruction raised an error: " .. tostring(DecompiledSource)
         SetStatus("LastNativeError", Api.LastError)
         return nil, Api.LastError
     end
     if type(DecompiledSource) ~= "string" or DecompiledSource:match("^%s*$") then
-        Api.LastError = tostring(DecompileError or Api.LastError or "Native reconstruction did not return source")
-        SetStatus("LastNativeError", Api.LastError)
+        Api.LastError = tostring(DecompileError or Api.LastError or "Reconstruction did not return source")
         SetStatus("LastNativeError", Api.LastError)
         return nil, Api.LastError
     end
     Api.LastSuccessfulInput = "ScriptInstance"
+    Api.LastBytecodeProvider = ProviderUsed
     Api.LastError = nil
     LastWarning = nil
     SetStatus("LastNativeError", nil)
     SetStatus("LastSuccessfulDecompiler", "Valm Decompiler")
+    SetStatus("LastBytecodeDiagnostics", Api.LastBytecodeDiagnostics)
     return DecompiledSource
 end
-
 local function LunaUXDecompile(ScriptInstance, RequestFunction, GetBytecode)
     local function AddRequest(Candidate)
         if type(RequestFunction) ~= "function" and type(Candidate) == "function" then
@@ -959,6 +1308,15 @@ Notices = (function()
 			return false
 		end
 		local TrimmedSource = (Source:gsub("^%s+", ""))
+		local ApproximateHeader = "--[[ Valm Decompiler: best-effort"
+		local ApproximateStart = TrimmedSource:find(ApproximateHeader, 1, true)
+		if ApproximateStart then
+			local ApproximateSource = TrimmedSource:sub(ApproximateStart)
+			local BodyStart = ApproximateSource:find("\n\n", 1, true)
+			if BodyStart and ApproximateSource:sub(BodyStart + 2):match("%S") then
+				return true
+			end
+		end
 		local LowerSource = string.lower(TrimmedSource:sub(1, 1024))
 		local InvalidMarkers = {
 			"decompilation failed",
@@ -1997,9 +2355,9 @@ local function main()
 			end
 			local Content = table.concat(Lines, "\n")
 			if type(env.writefile) == "function" then
-				if type(env.makefolder) == "function" then pcall(env.makefolder, "dex"); pcall(env.makefolder, "dex/saved") end
-				local Success = pcall(env.writefile, "dex/saved/console_" .. tostring(os.time()) .. ".log", Content)
-				if Success then warn("Console log exported to dex/saved") end
+				if type(env.makefolder) == "function" then pcall(env.makefolder, "VD"); pcall(env.makefolder, "VD/saved") end
+				local Success = pcall(env.writefile, "VD/saved/console_" .. tostring(os.time()) .. ".log", Content)
+				if Success then warn("Console log exported to VD/saved") end
 			elseif type(env.setclipboard) == "function" then
 				pcall(env.setclipboard, Content)
 			end
@@ -3071,7 +3429,8 @@ local function main()
 			local class = node.Class
 			local obj = node.Obj
 
-			if type(env.isViableDecompileScript) == "function" and env.isViableDecompileScript(obj) then
+			local EligibilitySuccess, IsEligible = pcall(env.isViableDecompileScript or function() return false end, obj)
+			if EligibilitySuccess and IsEligible then
 				presentClasses.isViableDecompileScript = true
 			end
 			if not class then
@@ -3193,6 +3552,11 @@ local function main()
 
 	Explorer.InitRightClick = function()
 		local context = Lib.ContextMenu.new()
+		local function IsEligibleScriptObject(Object)
+			if not Object or typeof(Object) ~= "Instance" then return false end
+			local Success, Result = pcall(env.isViableDecompileScript or function() return false end, Object)
+			return Success and Result == true
+		end
 		
 		local function GetObjectPivot(Object)
 			if not Object then
@@ -3869,7 +4233,7 @@ local function main()
 		context:Register("VIEW_SCRIPT",{Name = "View Script", IconMap = Explorer.MiscIcons, Icon = "ViewScript", DisabledIcon = "Empty", OnClick = function()
 			for _, Node in ipairs(selection.List) do
 				local Object = Node.Obj
-				if Object and Object:IsA("LuaSourceContainer") and env.isViableDecompileScript(Object) then
+				if Object and Object:IsA("LuaSourceContainer") and IsEligibleScriptObject(Object) then
 					ScriptViewer.ViewScript(Object)
 					return
 				end
@@ -3878,7 +4242,7 @@ local function main()
 		context:Register("DUMP_FUNCTIONS",{Name = "Dump Functions", IconMap = Explorer.MiscIcons, Icon = "SelectChildren", DisabledIcon = "Empty", OnClick = function()
 			for _, Node in ipairs(selection.List) do
 				local Object = Node.Obj
-				if Object and Object:IsA("LuaSourceContainer") and env.isViableDecompileScript(Object) then
+				if Object and Object:IsA("LuaSourceContainer") and IsEligibleScriptObject(Object) then
 					ScriptViewer.DumpFunctions(Object)
 					return
 				end
@@ -3911,7 +4275,7 @@ local function main()
 		context:Register("SAVE_SCRIPT",{Name = "Save Script", IconMap = Explorer.MiscIcons, Icon = "Save", DisabledIcon = "Empty", OnClick = function()
 			for _, Node in ipairs(selection.List) do
 				local Object = Node.Obj
-				if Object and Object:IsA("LuaSourceContainer") and env.isViableDecompileScript(Object) then
+				if Object and Object:IsA("LuaSourceContainer") and IsEligibleScriptObject(Object) then
 					local Success, Source, DecompileError = pcall(env.decompile, Object)
 					if not Success or type(Source) ~= "string" or Source == "" then
 						Source = ("-- DEX - %s failed to decompile %s\n-- %s"):format(tostring(Main.Executor or "Unknown"), Object.ClassName, tostring(Success and DecompileError or Source))
@@ -3925,13 +4289,15 @@ local function main()
 
 		context:Register("SAVE_BYTECODE",{Name = "Save Script Bytecode", IconMap = Explorer.MiscIcons, Icon = "Save", DisabledIcon = "Empty", OnClick = function()
 			for _, v in next, selection.List do
-				if v.Obj:IsA("LuaSourceContainer") and env.isViableDecompileScript(v.Obj) then
-					local success, bytecode = pcall(env.getscriptbytecode, v.Obj)
-					if success and type(bytecode) == "string" then
-						local fileName = ("%s_%s_%i_Bytecode.txt"):format(env.parsefile(v.Obj.Name), v.Obj.ClassName, game.PlaceId)
-						--env.writefile(fileName, bytecode)
-						Lib.SaveAsPrompt(fileName, bytecode)
-						task.wait(0.2)
+				if v.Obj:IsA("LuaSourceContainer") and IsEligibleScriptObject(v.Obj) then
+					local BytecodeProvider = env.getscriptbytecode or env.dumpstring
+					if type(BytecodeProvider) == "function" then
+						local Success, Bytecode = pcall(BytecodeProvider, v.Obj)
+						if Success and type(Bytecode) == "string" then
+							local FileName = ("%s_%s_%i_Bytecode.txt"):format(env.parsefile(v.Obj.Name), v.Obj.ClassName, game.PlaceId)
+							Lib.SaveAsPrompt(FileName, Bytecode)
+							task.wait(0.2)
+						end
 					end
 				end
 			end
@@ -5773,6 +6139,28 @@ return search]==]
 			end
 		end
 
+		local function AddServerExplorerNode(Object, ParentNode)
+			local ExistingNode = nodes[Object]
+			if ExistingNode then
+				return ExistingNode
+			end
+			local ObjectName = "Unknown"
+			local ObjectClass = "Instance"
+			pcall(function() ObjectName = Object.Name end)
+			pcall(function() ObjectClass = Object.ClassName end)
+			local Node = {
+				Obj = Object,
+				Parent = ParentNode,
+				Class = ObjectClass,
+				ClassName = ObjectClass,
+				DisplayName = ObjectName,
+				ServerVisibleReference = true,
+			}
+			nodes[Object] = Node
+			ParentNode[#ParentNode + 1] = Node
+			return Node
+		end
+
 		local function AddServerNode(ServiceName)
 			local ServiceObject
 			local ServiceSuccess, ServiceResult = pcall(game.GetService, game, ServiceName)
@@ -5804,40 +6192,72 @@ return search]==]
 			local ScanSuccess, ServiceDescendants = pcall(function() return ServiceObject:GetDescendants() end)
 			if ScanSuccess and type(ServiceDescendants) == "table" then
 				for _, ServiceChild in ipairs(ServiceDescendants) do
-					local IsScriptSuccess, IsScript = pcall(function()
-						return ServiceChild:IsA("Script") or ServiceChild:IsA("LocalScript") or ServiceChild:IsA("ModuleScript")
+					local IsScriptSuccess, ScriptClass = pcall(function()
+						if ServiceChild:IsA("Script") or ServiceChild:IsA("LocalScript") or ServiceChild:IsA("ModuleScript") then
+							return ServiceChild.ClassName
+						end
+						return nil
 					end)
-					if IsScriptSuccess and IsScript then
+					if IsScriptSuccess and ScriptClass then
 						HasScripts = true
-						break
+						local Ancestors = {}
+						local Current = nil
+						pcall(function() Current = ServiceChild.Parent end)
+						local Depth = 0
+						while Current and Current ~= ServiceObject and Depth < 128 do
+							Ancestors[#Ancestors + 1] = Current
+							local Parent = nil
+							pcall(function() Parent = Current.Parent end)
+							Current = Parent
+							Depth = Depth + 1
+						end
+						if Current == ServiceObject then
+							local ParentNode = ServiceNode
+							for AncestorIndex = #Ancestors, 1, -1 do
+								ParentNode = AddServerExplorerNode(Ancestors[AncestorIndex], ParentNode)
+							end
+							AddServerExplorerNode(ServiceChild, ParentNode)
+						end
 					end
 				end
 			end
 
+			ServiceNode.ServerOnlyPlaceholder = not HasScripts
+
 			if not HasScripts then
-				local InfoObject = Instance.new("Folder")
-				InfoObject.Name = "Contents Unavailable"
-				local InfoNode = {
-					Obj = InfoObject,
-					Parent = ServiceNode,
-					Class = "Folder",
-					DisplayName = "Contents Unavailable",
-					ServerOnlyInfo = true,
-				}
-				nodes[InfoObject] = InfoNode
-				ServiceNode[#ServiceNode + 1] = InfoNode
-				local ReadmeObject = Instance.new("ModuleScript")
-				ReadmeObject.Name = "README"
-				local ReadmeNode = {
-					Obj = ReadmeObject,
-					Parent = InfoNode,
-					Class = "ModuleScript",
-					DisplayName = "README",
-					ServerReadme = true,
-					ServerOnlyInfo = true,
-				}
-				nodes[ReadmeObject] = ReadmeNode
-				InfoNode[#InfoNode + 1] = ReadmeNode
+				local HasInfo = false
+				for _, ChildNode in ipairs(ServiceNode) do
+					if ChildNode.ServerOnlyInfo and ChildNode.DisplayName == "Contents Unavailable" then
+						HasInfo = true
+						break
+					end
+				end
+				if not HasInfo then
+					local InfoObject = Instance.new("Folder")
+					InfoObject.Name = "Contents Unavailable"
+					local InfoNode = {
+						Obj = InfoObject,
+						Parent = ServiceNode,
+						Class = "Folder",
+						DisplayName = "Contents Unavailable",
+						ServerOnlyInfo = true,
+					}
+					nodes[InfoObject] = InfoNode
+					ServiceNode[#ServiceNode + 1] = InfoNode
+					local ReadmeObject = Instance.new("StringValue")
+					ReadmeObject.Name = "README"
+					ReadmeObject.Value = "Server-only source is not exposed to this client. Reconstructed client-visible references are stored under VD Reconst."
+					local ReadmeNode = {
+						Obj = ReadmeObject,
+						Parent = InfoNode,
+						Class = "StringValue",
+						DisplayName = "README",
+						ServerReadme = true,
+						ServerOnlyInfo = true,
+					}
+					nodes[ReadmeObject] = ReadmeNode
+					InfoNode[#InfoNode + 1] = ReadmeNode
+				end
 			end
 		end
 
@@ -16780,6 +17200,40 @@ local AUTO = {
     "^fn_?%d+_?%d*$",
     "^func_?%d+_?%d*$",
     "^local_?%d+$",
+    "^localnumbervalues$",
+    "^localnumbervalue$",
+    "^localnumbers$",
+    "^localstringvalues$",
+    "^localstringvalue$",
+    "^localstrings$",
+    "^localbooleanvalues$",
+    "^localbooleanvalue$",
+    "^localboolvalues$",
+    "^localboolvalue$",
+    "^localtables$",
+    "^localtablevalues$",
+    "^localtablevalue$",
+    "^localfunctions$",
+    "^localfunctionvalues$",
+    "^localfunctionvalue$",
+    "^localinstances$",
+    "^localinstancevalues$",
+    "^localinstancevalue$",
+    "^localvector2values$",
+    "^localvector3values$",
+    "^localcframevalues$",
+    "^localvalues$",
+    "^localvalue$",
+    "^localnumber$",
+    "^localstring$",
+    "^localboolean$",
+    "^localbool$",
+    "^localtable$",
+    "^localfunction$",
+    "^localinstance$",
+    "^localvector2$",
+    "^localvector3$",
+    "^localcframe$",
     "^arg_?%d+$",
     "^param_?%d+$",
     "^upv_?%d+$",
@@ -17309,6 +17763,8 @@ local function Infer(Tokens, StartIndex)
     end
 
     local LastResult
+    local LastServiceResult
+    local LastServiceIndex = 0
     local LastMethodIndex = 0
     local LastMethodEnd = 0
 
@@ -17325,6 +17781,10 @@ local function Infer(Tokens, StartIndex)
                 if Method == "GetService" then
                     local ServiceName = StringArg(Index)
                     Result = ServiceName and CleanName(ServiceName) or "Service"
+                    if Result and Index > LastServiceIndex then
+                        LastServiceResult = Result
+                        LastServiceIndex = Index
+                    end
 
                 elseif ChildMethods[Method] then
                     local ChildName = StringArg(Index)
@@ -17357,6 +17817,10 @@ local function Infer(Tokens, StartIndex)
                 end
             end
         end
+    end
+
+    if LastServiceResult then
+        return CleanName(LastServiceResult)
     end
 
     if LastProperty and LastProp > LastMethodEnd then
@@ -17439,6 +17903,86 @@ local function BeautifySource(Source)
 
 	local t = Tokenize(Source)
 	local rn, TypeTokens, ct = {}, {}, 0
+	local GeneratedLocalIndex = 0
+	local BeautifySettings = type(Settings) == "table" and type(Settings.BeautifyLocal) == "table" and Settings.BeautifyLocal or {}
+	local VariableNameStyle = tostring(BeautifySettings.VariableNameStyle or "Pascal Case")
+	local ValidVariableNameStyles = {
+		["Shortcutted Case"] = true,
+		["Pascal Case"] = true,
+		["camel Case"] = true,
+		["Snake Case"] = true,
+		["Screaming Snake Case"] = true,
+		["Flat Case"] = true,
+		["lowercase"] = true,
+		["UPPERCASE"] = true
+	}
+	if not ValidVariableNameStyles[VariableNameStyle] then
+		VariableNameStyle = "Pascal Case"
+	end
+	local function SplitVariableWords(Value)
+		local Text = tostring(Value or "")
+		Text = Text:gsub("([%l%d])([A-Z])", "%1 %2")
+		Text = Text:gsub("([A-Z])([A-Z][%l])", "%1 %2")
+		local Words = {}
+		for Word in Text:gmatch("[%a%d]+") do
+			Words[#Words + 1] = Word
+		end
+		return Words
+	end
+	local function ApplyVariableNameStyle(Value)
+		local Text = tostring(Value or "")
+		local GenericNumber = Text:match("^[Ll]_(%d+)$")
+		if GenericNumber then
+			if VariableNameStyle == "camel Case" or VariableNameStyle == "Flat Case" or VariableNameStyle == "lowercase" then
+				return "l" .. GenericNumber
+			elseif VariableNameStyle == "Snake Case" then
+				return "l_" .. GenericNumber
+			elseif VariableNameStyle == "Shortcutted Case" then
+				return "L" .. GenericNumber
+			end
+			return "L_" .. GenericNumber
+		end
+		local Words = SplitVariableWords(Text)
+		if #Words == 0 then
+			return Text
+		end
+		local PascalWords = {}
+		for Index, Word in ipairs(Words) do
+			if Word:upper() == Word and #Word <= 4 then
+				PascalWords[Index] = Word
+			else
+				PascalWords[Index] = Word:sub(1, 1):upper() .. Word:sub(2):lower()
+			end
+		end
+		if VariableNameStyle == "Shortcutted Case" then
+			local Shortcut = {}
+			for _, Word in ipairs(Words) do
+				Shortcut[#Shortcut + 1] = Word:sub(1, 1):upper()
+			end
+			local Result = table.concat(Shortcut)
+			if #Result == 1 and #Words == 1 and #Words[1] > 5 then
+				local Compact = Words[1]:gsub("[aeiou]", "")
+				Result = Compact:sub(1, 4):upper()
+			end
+			return Result
+		elseif VariableNameStyle == "Pascal Case" then
+			return table.concat(PascalWords)
+		elseif VariableNameStyle == "camel Case" then
+			local Result = table.concat(PascalWords)
+			return Result:sub(1, 1):lower() .. Result:sub(2)
+		elseif VariableNameStyle == "Snake Case" then
+			local LowerWords = {}
+			for Index, Word in ipairs(Words) do LowerWords[Index] = Word:lower() end
+			return table.concat(LowerWords, "_")
+		elseif VariableNameStyle == "Screaming Snake Case" then
+			local UpperWords = {}
+			for Index, Word in ipairs(Words) do UpperWords[Index] = Word:upper() end
+			return table.concat(UpperWords, "_")
+		elseif VariableNameStyle == "UPPERCASE" then
+			return table.concat(Words):upper()
+		end
+		return table.concat(Words):lower()
+	end
 	local sc = { {} }
 	local UsedNameScopes = { {} }
 
@@ -17554,8 +18098,8 @@ local function InferUsage(OriginalName, TokenIndex)
 end
 
 	
-local function Declare(OriginalName, TokenIndex, SuggestedName, ForceRename)
-    local Entry = { NewName = nil }
+local function Declare(OriginalName, TokenIndex, SuggestedName, ForceRename, ActiveAt)
+    local Entry = { NewName = nil, ActiveAt = tonumber(ActiveAt) or TokenIndex }
 
     if isAuto(OriginalName) or ForceRename == true then
         local BestName = SuggestedName
@@ -17569,29 +18113,67 @@ local function Declare(OriginalName, TokenIndex, SuggestedName, ForceRename)
             BestName = InferUsage(OriginalName, TokenIndex) or BestName
         end
 
-        local BaseName = tostring(BestName or ("Local" .. tostring(ct + 1)))
-        if BaseName == "Variable" or BaseName == "Callback" or BaseName:match("^[Aa]rg%d+$") then
-            BaseName = "Local" .. tostring(ct + 1)
-        end
+        local NewName
 
-        BaseName = BaseName:gsub("[^%w_]", "")
-        BaseName = BaseName:gsub("^_+", "")
-        BaseName = BaseName:gsub("^([a-z])", string.upper)
+        if isAuto(OriginalName) then
+            local SemanticName = tostring(BestName or "")
+            SemanticName = SemanticName:gsub("[^%w_]", ""):gsub("^_+", "")
+            SemanticName = SemanticName:gsub("^([a-z])", string.upper)
 
-        if BaseName == "" then
-            BaseName = "Variable"
-        end
+            local IsGenericName = SemanticName == ""
+                or SemanticName == "Variable"
+                or SemanticName == "Callback"
+                or SemanticName == "Value"
+                or SemanticName == "Text"
+                or SemanticName == "Number"
+                or SemanticName == "Boolean"
+                or SemanticName == "Table"
+                or SemanticName == "Instance"
+                or SemanticName == "Script"
+                or SemanticName == "Local"
+                or SemanticName:match("^[Aa]rg%d+$") ~= nil
+                or SemanticName:match("^[Ll]ocal%d+$") ~= nil
 
-        if BaseName:match("^%d") then
-            BaseName = "Variable" .. BaseName
-        end
+            if not IsGenericName and not SemanticName:match("^%d") then
+                local StyledSemanticName = ApplyVariableNameStyle(SemanticName)
+                NewName = StyledSemanticName
+                local SemanticSuffix = 2
+                while used(NewName) or NewName == OriginalName do
+                    NewName = StyledSemanticName .. tostring(SemanticSuffix)
+                    SemanticSuffix += 1
+                end
+            else
+                repeat
+                    GeneratedLocalIndex += 1
+                    NewName = ApplyVariableNameStyle("L_" .. tostring(GeneratedLocalIndex))
+                until not used(NewName) and NewName ~= OriginalName
+            end
+        else
+            local BaseName = tostring(BestName or ("Local" .. tostring(ct + 1)))
+            if BaseName == "Variable" or BaseName == "Callback" or BaseName:match("^[Aa]rg%d+$") then
+                BaseName = "Local" .. tostring(ct + 1)
+            end
 
-        local NewName = BaseName
-        local Suffix = 2
+            BaseName = BaseName:gsub("[^%w_]", "")
+            BaseName = BaseName:gsub("^_+", "")
+            BaseName = BaseName:gsub("^([a-z])", string.upper)
 
-        while used(NewName) or NewName == OriginalName do
-            NewName = BaseName .. tostring(Suffix)
-            Suffix += 1
+            if BaseName == "" then
+                BaseName = "Variable"
+            end
+
+            if BaseName:match("^%d") then
+                BaseName = "Variable" .. BaseName
+            end
+
+            local StyledBaseName = ApplyVariableNameStyle(BaseName)
+            NewName = StyledBaseName
+            local Suffix = 2
+
+            while used(NewName) or NewName == OriginalName do
+                NewName = StyledBaseName .. tostring(Suffix)
+                Suffix += 1
+            end
         end
 
         Entry.NewName = NewName
@@ -17655,6 +18237,73 @@ end
 		return #t + 1, nil
 	end
 	
+	local function FindLocalActivationIndex(StartIndex)
+		local Parentheses, Braces, Brackets, Angles, Blocks = 0, 0, 0, 0, 0
+		local Cursor = StartIndex
+		local ContinuationBefore = {
+			[","] = true, ["."] = true, [":"] = true, ["="] = true, ["+"] = true,
+			["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true,
+			["^"] = true, [".."] = true, ["=="] = true, ["~="] = true, ["<"] = true,
+			[">"] = true, ["<="] = true, [">="] = true, ["and"] = true, ["or"] = true,
+			["not"] = true, ["|"] = true, ["&"] = true, ["->"] = true
+		}
+		local ContinuationAfter = {
+			[","] = true, ["."] = true, [":"] = true, ["="] = true, ["+"] = true,
+			["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true,
+			["^"] = true, [".."] = true, ["=="] = true, ["~="] = true, ["<"] = true,
+			[">"] = true, ["<="] = true, [">="] = true, ["and"] = true, ["or"] = true,
+			["|"] = true, ["&"] = true, ["?"] = true, ["("] = true, ["["] = true,
+			["{"] = true, ["->"] = true
+		}
+		while Cursor <= #t do
+			local Current = t[Cursor]
+			if Current.type == "ws" and Current.value:find("\n", 1, true)
+				and Parentheses == 0 and Braces == 0 and Brackets == 0 and Angles == 0 and Blocks == 0 then
+				local PreviousIndex = Cursor - 1
+				while PreviousIndex >= StartIndex and (t[PreviousIndex].type == "ws" or t[PreviousIndex].type == "comment") do
+					PreviousIndex -= 1
+				end
+				local Previous = t[PreviousIndex]
+				local NextIndex, NextToken = nx(t, Cursor)
+				local IsContinuation = Previous and ContinuationBefore[Previous.value]
+				local IsContinuedAfter = NextToken and ContinuationAfter[NextToken.value]
+				if not IsContinuation and not IsContinuedAfter then
+					return NextIndex
+				end
+			elseif Current.type ~= "ws" and Current.type ~= "comment" then
+				local Value = Current.value
+				if Parentheses == 0 and Braces == 0 and Brackets == 0 and Angles == 0 and Blocks == 0 and Value == ";" then
+					return nx(t, Cursor)
+				end
+				if Value == "(" then
+					Parentheses += 1
+				elseif Value == ")" then
+					Parentheses = math.max(0, Parentheses - 1)
+				elseif Value == "{" then
+					Braces += 1
+				elseif Value == "}" then
+					Braces = math.max(0, Braces - 1)
+				elseif Value == "[" then
+					Brackets += 1
+				elseif Value == "]" then
+					Brackets = math.max(0, Brackets - 1)
+				elseif Value == "<" then
+					Angles += 1
+				elseif Value == ">" and Angles > 0 then
+					Angles -= 1
+				elseif Current.type == "kw" then
+					if Value == "function" or Value == "if" or Value == "do" or Value == "repeat" then
+						Blocks += 1
+					elseif Value == "end" or Value == "until" then
+						Blocks = math.max(0, Blocks - 1)
+					end
+				end
+			end
+			Cursor += 1
+		end
+		return #t + 1
+	end
+
 	local function HasService(StartIndex)
 		for SearchIndex = StartIndex, math.min(#t, StartIndex + 120) do
 			local Current = t[SearchIndex]
@@ -17731,24 +18380,44 @@ end
 		end
 		
 		local RightIndex, RightToken
+		local ActivationIndex = Declarations[#Declarations] and (Declarations[#Declarations].Index + 1) or (Cursor + 1)
 		if AssignmentIndex then
 			RightIndex, RightToken = nx(t, AssignmentIndex)
+			ActivationIndex = FindLocalActivationIndex(RightIndex)
 		end
 		local IsPcall = RightToken and (RightToken.value == "pcall" or RightToken.value == "xpcall")
+        local SuggestedNames = {}
+
+        if RightIndex and not IsPcall then
+            local ExpressionStart = RightIndex
+            for DeclarationIndex = 1, #Declarations do
+                while ExpressionStart <= #t and (t[ExpressionStart].type == "ws" or t[ExpressionStart].type == "comment") do
+                    ExpressionStart += 1
+                end
+                if ExpressionStart > #t then
+                    break
+                end
+                SuggestedNames[DeclarationIndex] = Infer(t, ExpressionStart)
+                local BoundaryIndex, BoundaryValue = IsTopBoundary(ExpressionStart, { [","] = true, [";"] = true })
+                if BoundaryValue == "," then
+                    ExpressionStart = BoundaryIndex + 1
+                else
+                    break
+                end
+            end
+        end
 		
 		for DeclarationIndex, Declaration in ipairs(Declarations) do
-			local SuggestedName
+			local SuggestedName = SuggestedNames[DeclarationIndex]
 			if IsPcall then
 				if DeclarationIndex == 1 then
 					SuggestedName = "Success"
-			elseif DeclarationIndex == 2 then
+				elseif DeclarationIndex == 2 then
 					SuggestedName = "Result"
 				end
-			elseif DeclarationIndex == 1 and RightIndex then
-				SuggestedName = Infer(t, RightIndex)
 			end
 			local RenameService = Declaration.Name:lower() == "game" and RightIndex ~= nil and HasService(RightIndex)
-			Declare(Declaration.Name, Declaration.Index, SuggestedName, RenameService)
+			Declare(Declaration.Name, Declaration.Index, SuggestedName, RenameService, ActivationIndex)
 		end
 	end
 	
@@ -17968,7 +18637,7 @@ end
 			if not IsMemberName and not IsTableKey and not IsLabel then
 				for ScopeIndex = #sc, 1, -1 do
 					local Entry = sc[ScopeIndex][tk.value]
-					if Entry then
+					if Entry and i >= (tonumber(Entry.ActiveAt) or 0) then
 						if Entry.NewName then
 							rn[i] = Entry.NewName
 						end
@@ -17992,7 +18661,19 @@ end
 		last = tk.stop + 1
 	end
 	ps[#ps + 1] = Source:sub(last)
-	return table.concat(ps), ct
+	local RenameDetails = {}
+	for TokenIndex, NewName in pairs(rn) do
+		local OriginalToken = t[TokenIndex]
+		if OriginalToken and OriginalToken.type == "name" and OriginalToken.value ~= NewName then
+			RenameDetails[#RenameDetails + 1] = {Original = OriginalToken.value, Replacement = NewName}
+		end
+	end
+	table.sort(RenameDetails, function(Left, Right)
+		local LeftNumber = tonumber(tostring(Left.Replacement):match("^L_(%d+)$")) or math.huge
+		local RightNumber = tonumber(tostring(Right.Replacement):match("^L_(%d+)$")) or math.huge
+		return LeftNumber < RightNumber
+	end)
+	return table.concat(ps), ct, RenameDetails
 end
 
 local AI_PROMPT = [=[You are an expert Luau source beautifier. The code may come from a bytecode decompiler and may contain generated local names.
@@ -19545,7 +20226,7 @@ local function BeautifyLocal()
     SetDecompStatus("Beautifying locally...")
 
     local StartTime = tick()
-    local Success, Output, RenameCount = pcall(BeautifySource, Source)
+    local Success, Output, RenameCount, RenameDetails = pcall(BeautifySource, Source)
 
     if not Success then
         return SetDecompStatus("Failed: " .. tostring(Output), true)
@@ -19555,6 +20236,21 @@ local function BeautifyLocal()
         return SetDecompStatus("Invalid beautifier output", true)
     end
 
+    local OriginalTokens = Tokenize(Source)
+    local OutputTokens = Tokenize(Output)
+    if #OriginalTokens ~= #OutputTokens then
+        return SetDecompStatus("Beautifier validation failed; original source was kept", true)
+    end
+    for TokenIndex, OriginalToken in ipairs(OriginalTokens) do
+        local OutputToken = OutputTokens[TokenIndex]
+        if not OutputToken or OriginalToken.type ~= OutputToken.type then
+            return SetDecompStatus("Beautifier validation failed; original source was kept", true)
+        end
+        if OriginalToken.type ~= "name" and OriginalToken.value ~= OutputToken.value then
+            return SetDecompStatus("Beautifier changed a non-identifier token; original source was kept", true)
+        end
+    end
+
     CodeFrame:SetText(Output)
     if UpdateSearchResults then UpdateSearchResults(true) end
 
@@ -19562,9 +20258,11 @@ local function BeautifyLocal()
     RenameCount = RenameCount or 0
 
     if RenameCount == 0 then
-        SetDecompStatus(("Formatted; no generated names found (%.3fs)"):format(Elapsed))
+        SetDecompStatus(("Formatted safely; no generated local names found (%.3fs)"):format(Elapsed))
     else
-        SetDecompStatus(("Renamed %d variables in %.3fs"):format(RenameCount, Elapsed))
+        local FirstName = RenameDetails and RenameDetails[1] and RenameDetails[1].Replacement or "L_1"
+        local LastName = RenameDetails and RenameDetails[#RenameDetails] and RenameDetails[#RenameDetails].Replacement or FirstName
+        SetDecompStatus(("Renamed %d generated locals (%s to %s) in %.3fs"):format(RenameCount, FirstName, LastName, Elapsed))
     end
     return nil
 end
@@ -19854,11 +20552,11 @@ end
 		end
 	end
 
-	local function StoreTab(ScriptObject, Source, RawSourceValue, CanViewServer)
+	local function StoreTab(ScriptObject, Source, RawSourceValue, CanViewServer, ProviderName, ProviderOrderKey)
 		if not ScriptObject then return end
 		local Record = TabRecords[ScriptObject]
 		if not Record then
-			Record = {Script = ScriptObject, Name = tostring(ScriptObject.Name), Path = "", Source = Source or "", RawSource = RawSourceValue, CanViewServer = CanViewServer == true, UpdatedAt = os.time()}
+			Record = {Script = ScriptObject, Name = tostring(ScriptObject.Name), Path = "", Source = Source or "", RawSource = RawSourceValue, CanViewServer = CanViewServer == true, ProviderName = ProviderName, ProviderOrderKey = ProviderOrderKey, UpdatedAt = os.time()}
 			TabRecords[ScriptObject] = Record
 			TabOrder[#TabOrder + 1] = ScriptObject
 		end
@@ -19866,6 +20564,8 @@ end
 		Record.Source = Source or Record.Source or ""
 		Record.RawSource = RawSourceValue
 		Record.CanViewServer = CanViewServer == true
+		Record.ProviderName = ProviderName or Record.ProviderName
+		Record.ProviderOrderKey = ProviderOrderKey or Record.ProviderOrderKey
 		Record.UpdatedAt = os.time()
 		while #TabOrder > 12 do
 			local RemovedScript = table.remove(TabOrder, 1)
@@ -20521,8 +21221,25 @@ end
 				.. "\n" .. DecompCredit .. "\n\n"
 				.. Body
 		end
+		local ScriptProperties = ScriptObject :: any
+		local ReconstructionFlagSuccess, IsReconstructedSource = pcall(function()
+			return ScriptProperties:GetAttribute("ValmReconstructed") == true
+				or ScriptProperties:GetAttribute("ValmReferenceOnly") == true
+		end)
+		local CurrentDecompilerSettings = type(Settings.Decompiler) == "table" and Settings.Decompiler or {}
+		local CurrentProviderOrder = GetDecompOrder(CurrentDecompilerSettings)
+		local CurrentProviderOrderKey = table.concat(CurrentProviderOrder, " -> ")
 		local ExistingRecord = TabRecords[ScriptObject]
-		if ExistingRecord and ExistingRecord.RawSource and ExistingRecord.Source and ActiveTabScript ~= ScriptObject then
+		if ExistingRecord and ExistingRecord.ProviderOrderKey ~= CurrentProviderOrderKey then
+			ExistingRecord.Source = nil
+			ExistingRecord.RawSource = nil
+			ExistingRecord.ProviderName = nil
+			ExistingRecord.ProviderOrderKey = nil
+		end
+		if ReconstructionFlagSuccess and IsReconstructedSource then
+			ExistingRecord = nil
+		end
+		if ExistingRecord and ExistingRecord.RawSource and ExistingRecord.Source and ExistingRecord.ProviderOrderKey == CurrentProviderOrderKey and ActiveTabScript ~= ScriptObject then
 			SaveActiveTab()
 			ActiveTabScript = ScriptObject
 			PreviousScr = ScriptObject
@@ -20537,12 +21254,36 @@ end
 		local StartTime = tick()
 		env.ValmDecompilerLastSuccessfulDecompiler = nil
 		pcall(SetStatus, "LastSuccessfulDecompiler", nil)
-		local CallSuccess, DecompiledSource, DecompileFailure, SuccessfulDecompiler = pcall(env.decompile or function()
-			return nil, "No decompiler function is available"
-		end, ScriptObject)
+		local CallSuccess, DecompiledSource, DecompileFailure, SuccessfulDecompiler
+		if ReconstructionFlagSuccess and IsReconstructedSource then
+			local DirectReadSuccess, DirectSource = pcall(function()
+				return ScriptProperties.Source
+			end)
+			if DirectReadSuccess and type(DirectSource) == "string" and DirectSource:match("%S") then
+				CallSuccess = true
+				DecompiledSource = DirectSource
+				SuccessfulDecompiler = "Valm Reconstruction"
+			else
+				CallSuccess, DecompiledSource, DecompileFailure, SuccessfulDecompiler = pcall(env.decompile or function()
+					return nil, DirectSource or "Reconstructed source is not readable"
+				end, ScriptObject)
+			end
+		else
+			CallSuccess, DecompiledSource, DecompileFailure, SuccessfulDecompiler = pcall(env.decompile or function()
+				return nil, "No decompiler function is available"
+			end, ScriptObject)
+		end
 		local function IsUsableSource(Output)
 			if not CallSuccess or type(Output) ~= "string" or Output:match("^%s*$") then return false end
-			local Header = string.lower(Output:sub(1, 1024))
+			local NormalizedOutput = StripHeader(Output)
+			if type(NormalizedOutput) ~= "string" or NormalizedOutput:match("^%s*$") then return false end
+			local TrimmedOutput = NormalizedOutput:gsub("^%s+", "")
+			local ApproximateHeader = "--[[ Valm Decompiler: best-effort"
+			if TrimmedOutput:sub(1, #ApproximateHeader) == ApproximateHeader then
+				local BodyStart = TrimmedOutput:find("\n\n", 1, true)
+				return BodyStart ~= nil and TrimmedOutput:sub(BodyStart + 2):match("%S") ~= nil
+			end
+			local Header = string.lower(TrimmedOutput:sub(1, 1024))
 			local FailureMarkers = {
 				"unable to view source", "decompilation failed", "failed to decompile",
 				"decompile error", "unable to decompile", "failed to get script bytecode",
@@ -20573,11 +21314,7 @@ end
 		local FoundPath = PathOk and ScriptPathValue or ScriptObject.Name
 		local RawSourceValue = IsUsableSource(DecompiledSource) and SuccessHead(DecompiledSource, DecompileElapsed, FoundPath, UsedDecomp) or nil
 		local RawSourceBody = RawSourceValue and (UsedDecomp == "Valm Decompiler" and StripHeader(RawSourceValue) or RawSourceValue) or nil
-		local ReconstructionFlagSuccess, IsReconstructedSource = pcall(function()
-			return ScriptObject:GetAttribute("ValmReconstructed") == true
-				or ScriptObject:GetAttribute("ValmReferenceOnly") == true
-		end)
-		local CanViewServer = RawSourceValue ~= nil and ((ScriptObject.ClassName == "Script" and ScriptObject.RunContext == Enum.RunContext.Client) or (ReconstructionFlagSuccess and IsReconstructedSource))
+		local CanViewServer = RawSourceValue ~= nil and ((ScriptProperties.ClassName == "Script" and GetRuntimeRunContext(ScriptObject) == Enum.RunContext.Client) or (ReconstructionFlagSuccess and IsReconstructedSource))
 		local DisplaySource
 		if not RawSourceValue then
 			PreviousScr = nil
@@ -20590,7 +21327,7 @@ end
 				local CanDecompile = type(env.isdecompile) == "function" and env.isdecompile()
 				local Viable, IsViable = pcall(env.isViableDecompileScript or function() return false end, ScriptObject)
 				if not Viable or not IsViable then
-					DisplaySource ..= "-- Reason: This script is not client-visible in the current context.\n"
+					DisplaySource ..= "-- Reason: This script class or location is not eligible for client decompilation. ModuleScripts and client LocalScripts are supported when their bytecode is client-readable.\n"
 				elseif not CanDecompile then
 					DisplaySource ..= "-- Reason: No compatible decompiler is available.\n"
 				else
@@ -20627,9 +21364,16 @@ end
 			DisplaySource = SuccessHead(DisplaySource, DecompileElapsed, FoundPath, UsedDecomp)
 		end
 		CodeFrame:SetText(DisplaySource)
+		if RawSourceValue then
+			local ExistingStatus = ""
+			if Settings.ScriptViewer.AutoBeautify then
+				ExistingStatus = "Auto Beautify | "
+			end
+			SetDecompStatus(ExistingStatus .. "Decompiler: " .. tostring(UsedDecomp))
+		end
 		if ScriptObject:IsA("LocalScript") or ScriptObject:IsA("ModuleScript") or ScriptObject:IsA("Script") then
-			StoreTab(ScriptObject, DisplaySource, RawSourceValue, CanViewServer)
-			local HistoryEntry = {Script = ScriptObject, Name = tostring(ScriptObject.Name), Path = tostring(GetScriptPath(ScriptObject)), Source = DisplaySource, Time = os.time()}
+			StoreTab(ScriptObject, DisplaySource, RawSourceValue, CanViewServer, UsedDecomp, CurrentProviderOrderKey)
+			local HistoryEntry = {Script = ScriptObject, Name = tostring(ScriptObject.Name), Path = tostring(GetScriptPath(ScriptObject)), Source = DisplaySource, Provider = UsedDecomp, Time = os.time()}
 			table.insert(DecompiledHistory, 1, HistoryEntry)
 			while #DecompiledHistory > 40 do table.remove(DecompiledHistory) end
 		end
@@ -21203,6 +21947,23 @@ local function main()
 		end)
 		AddText("Default keeps the original Dex syntax colors.")
 
+		AddSeperator("Beautify Local")
+		Settings.BeautifyLocal = type(Settings.BeautifyLocal) == "table" and Settings.BeautifyLocal or {}
+		local VariableNameStyles = {"Shortcutted Case", "Pascal Case", "camel Case", "Snake Case", "Screaming Snake Case", "Flat Case", "lowercase", "UPPERCASE"}
+		local SavedVariableNameStyle = tostring(Settings.BeautifyLocal.VariableNameStyle or "Pascal Case")
+		if not table.find(VariableNameStyles, SavedVariableNameStyle) then
+			SavedVariableNameStyle = "Pascal Case"
+			Settings.BeautifyLocal.VariableNameStyle = SavedVariableNameStyle
+		end
+		local VariableNameStyleDropdown = AddDropdown("Variable Naming Style", VariableNameStyles, SavedVariableNameStyle, false, 160)
+		VariableNameStyleDropdown.OnSelect:Connect(function()
+			local SelectedStyle = tostring(VariableNameStyleDropdown.Selected or "Pascal Case")
+			if not table.find(VariableNameStyles, SelectedStyle) then SelectedStyle = "Pascal Case" end
+			Settings.BeautifyLocal.VariableNameStyle = SelectedStyle
+			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
+		end)
+		AddText("Applies to generated and inferred variable names in Beautify (Local). Existing meaningful names, Roblox service names, strings, member names and table keys are preserved unless the identifier itself is being renamed.")
+
 		AddSeperator("Dex Helper")
 		Settings.DexHelper = type(Settings.DexHelper) == "table" and Settings.DexHelper or {}
 		local HelperProviderName = Settings.DexHelper.Provider == "AI" and "AI" or "Built-in"
@@ -21222,7 +21983,7 @@ local function main()
 		Settings.Decompiler = type(Settings.Decompiler) == "table" and Settings.Decompiler or {}
 		local DecompilerSettings = Settings.Decompiler
 		local PrimaryOptions = DecompNames
-		local FallbackOptions = {"Disabled", "Valm Decompiler", "ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant", "Native"}
+		local FallbackOptions = {"Disabled", "Valm Decompiler", "ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant"}
 		local PrimaryName = DecompilerSettings.PrimaryDecompiler
 		if not table.find(PrimaryOptions, PrimaryName) then
 			PrimaryName = "Valm Decompiler"
@@ -22166,7 +22927,7 @@ DefaultSettings = (function()
 		Decompiler = {
 			_Recurse = true,
 			PrimaryDecompiler = "Valm Decompiler",
-			Fallbacks = {"ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant", "Native"},
+			Fallbacks = {"ByteFall", "Lua Expert", "LunaUX", "LuaCID", "X2125", "Konstant"},
 			DecompilerFallback = "ByteFall",
 			PreferDecompilerFallback = false,
 		},
@@ -22365,7 +23126,7 @@ Main = (function()
 	Main.Elevated = false
 	Main.AllowDraggableOnMobile = true
 	Main.MissingEnv = {}
-	Main.Version = "3.6.215"
+	Main.Version = "3.6.270"
 	Main.Mouse = plr:GetMouse()
 	Main.AppControls = {}
 	Main.Apps = Apps
@@ -23186,7 +23947,7 @@ Main = (function()
 		if Main.PluginManager and Main.PluginManager.Window then return Main.PluginManager end
 		local Window = Lib.Window.new()
 		Window:SetTitle("Plugins")
-		Window:Resize(480, 310)
+		Window:Resize(450, 300)
 		Window.ValmPluginPanel = true
 		local Content = Window.GuiElems.Content
 		local Theme = Settings and Settings.Theme or {}
@@ -23221,6 +23982,10 @@ Main = (function()
 		local ManagePage = NewPage("ManagePluginsPage")
 		local EditPage = NewPage("EditPluginPage")
 		local TutorialPage = NewPage("PluginTutorialPage")
+		local LibraryAccountPage = NewPage("PluginLibraryAccountPage")
+		local LibrarySubmitPage = NewPage("PluginLibrarySubmitPage")
+		local LibraryPreviewPage = NewPage("PluginLibraryPreviewPage")
+		local LibraryPage = NewPage("PluginLibraryPage")
 
 		local function MakeLabel(Parent, TextValue, Position, Size, TextSize, Color, Bold)
 			local Label = Instance.new("TextLabel")
@@ -23290,6 +24055,10 @@ Main = (function()
 			ManagePage.Visible = Name == "Manage"
 			EditPage.Visible = Name == "Edit"
 			TutorialPage.Visible = Name == "Tutorial"
+			LibraryPage.Visible = Name == "Library"
+			LibraryAccountPage.Visible = Name == "LibraryAccount"
+			LibrarySubmitPage.Visible = Name == "LibrarySubmit"
+			LibraryPreviewPage.Visible = Name == "LibraryPreview"
 		end
 
 
@@ -23336,6 +24105,129 @@ Main = (function()
 			return pcall(Maker, Path)
 		end
 
+		local PluginWarningVersion = tostring(Main.Version or "Unknown")
+		local WarningPreferencePath = "VD/plugin_warning_dismissed.dat"
+		MakeFolder("VD")
+		local StoredWarningVersion = ReadFile(WarningPreferencePath)
+		local WarningDismissedPersistently = StoredWarningVersion == PluginWarningVersion or (type(Settings) == "table" and tostring(Settings.ValmDexPluginWarningDismissedVersion or "") == PluginWarningVersion)
+		local WarningAcknowledgedThisExecution = false
+		local DoNotShowAgain = false
+		local WarningTweenService = game:GetService("TweenService")
+		local WarningOverlay = Instance.new("Frame")
+		WarningOverlay.Name = "PluginSecurityWarningOverlay"
+		WarningOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+		WarningOverlay.BackgroundTransparency = 1
+		WarningOverlay.BorderSizePixel = 0
+		WarningOverlay.Position = UDim2.fromScale(0, 0)
+		WarningOverlay.Size = UDim2.fromScale(1, 1)
+		WarningOverlay.Visible = false
+		WarningOverlay.Active = true
+		WarningOverlay.ZIndex = 90
+		WarningOverlay.Parent = Window.GuiElems.Main
+
+		local WarningPopup = Instance.new("Frame")
+		WarningPopup.Name = "PluginSecurityWarning"
+		WarningPopup.AnchorPoint = Vector2.new(0.5, 0.5)
+		WarningPopup.BackgroundColor3 = PanelColor
+		WarningPopup.BorderSizePixel = 0
+		WarningPopup.Position = UDim2.new(0.5, 0, -0.35, 0)
+		WarningPopup.Size = UDim2.new(1, -20, 0, 250)
+		WarningPopup.ZIndex = 91
+		WarningPopup.Parent = WarningOverlay
+		local WarningPopupStroke = Instance.new("UIStroke")
+		WarningPopupStroke.Color = AccentColor
+		WarningPopupStroke.Thickness = 1
+		WarningPopupStroke.Transparency = 0.2
+		WarningPopupStroke.Parent = WarningPopup
+
+		local WarningTitle = MakeLabel(WarningPopup, "HOLD ON!", UDim2.fromOffset(12, 10), UDim2.new(1, -24, 0, 30), 20, TextColor, true)
+		WarningTitle.TextXAlignment = Enum.TextXAlignment.Center
+		WarningTitle.ZIndex = 92
+		local WarningDescription = MakeLabel(WarningPopup, "When you are adding a plugin on the library, please check the source first! A suspicious plugin can be dangerous as it can log your personal info, but if the script is obfuscated please deobfuscate it using a deobfuscator bot like LeakD, 6vms or other. Your security is your responsibility.", UDim2.fromOffset(12, 49), UDim2.new(1, -24, 0, 112), 12, MutedColor, false)
+		WarningDescription.TextYAlignment = Enum.TextYAlignment.Top
+		WarningDescription.ZIndex = 92
+
+		local WarningCheckboxButton = Instance.new("TextButton")
+		WarningCheckboxButton.Name = "DoNotShowAgainButton"
+		WarningCheckboxButton.BackgroundTransparency = 1
+		WarningCheckboxButton.BorderSizePixel = 0
+		WarningCheckboxButton.Text = ""
+		WarningCheckboxButton.AutoButtonColor = false
+		WarningCheckboxButton.Position = UDim2.fromOffset(8, 173)
+		WarningCheckboxButton.Size = UDim2.new(1, -16, 0, 28)
+		WarningCheckboxButton.ZIndex = 96
+		WarningCheckboxButton.Parent = WarningPopup
+		local WarningCheckbox = Instance.new("Frame")
+		WarningCheckbox.Name = "Checkbox"
+		WarningCheckbox.BackgroundColor3 = ButtonColor
+		WarningCheckbox.BorderSizePixel = 0
+		WarningCheckbox.Position = UDim2.fromOffset(4, 5)
+		WarningCheckbox.Size = UDim2.fromOffset(18, 18)
+		WarningCheckbox.ZIndex = 97
+		WarningCheckbox.Active = false
+		WarningCheckbox.Parent = WarningCheckboxButton
+		local WarningCheckboxStroke = Instance.new("UIStroke")
+		WarningCheckboxStroke.Color = AccentColor
+		WarningCheckboxStroke.Transparency = 0.2
+		WarningCheckboxStroke.Parent = WarningCheckbox
+		local WarningCheckmark = MakeLabel(WarningCheckbox, "✅", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), 13, TextColor, true)
+		WarningCheckmark.TextXAlignment = Enum.TextXAlignment.Center
+		WarningCheckmark.ZIndex = 98
+		WarningCheckmark.Visible = false
+		WarningCheckmark.Active = false
+		local WarningCheckboxText = MakeLabel(WarningCheckboxButton, "Do not show this again", UDim2.fromOffset(30, 0), UDim2.new(1, -38, 1, 0), 12, TextColor, false)
+		WarningCheckboxText.ZIndex = 97
+		WarningCheckboxText.Active = false
+		local function UpdateWarningCheckbox()
+			WarningCheckmark.Visible = DoNotShowAgain
+			WarningCheckmark.Text = DoNotShowAgain and "✅" or ""
+			WarningCheckbox.BackgroundColor3 = DoNotShowAgain and AccentColor or ButtonColor
+			WarningCheckboxStroke.Transparency = DoNotShowAgain and 0 or 0.2
+		end
+		WarningCheckboxButton.Activated:Connect(function()
+			DoNotShowAgain = not DoNotShowAgain
+			UpdateWarningCheckbox()
+		end)
+
+		local WarningAcceptButton = MakeButton(WarningPopup, "I understand and I will be careful.", UDim2.fromOffset(10, 210), UDim2.new(1, -20, 0, 30), function()
+			WarningAcknowledgedThisExecution = true
+			if DoNotShowAgain then
+				local FileSaved = WriteFile(WarningPreferencePath, PluginWarningVersion)
+				local SettingsSaved = false
+				if type(Settings) == "table" then
+					Settings.ValmDexPluginWarningDismissedVersion = PluginWarningVersion
+					if type(Main.SaveCurrentSettings) == "function" then
+						local SaveCallSuccess, SaveResult = pcall(Main.SaveCurrentSettings)
+						SettingsSaved = SaveCallSuccess and SaveResult ~= false
+					end
+				end
+				if FileSaved or SettingsSaved then WarningDismissedPersistently = true end
+			end
+			local FadeOut = WarningTweenService:Create(WarningOverlay, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {BackgroundTransparency = 1})
+			local RiseOut = WarningTweenService:Create(WarningPopup, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {Position = UDim2.new(0.5, 0, -0.35, 0)})
+			FadeOut:Play()
+			RiseOut:Play()
+			task.spawn(function()
+				RiseOut.Completed:Wait()
+				WarningOverlay.Visible = false
+			end)
+		end, "AcceptPluginWarning")
+		WarningAcceptButton.TextSize = 12
+		WarningAcceptButton.ZIndex = 95
+
+		local function ShowPluginWarning()
+			if WarningDismissedPersistently or WarningAcknowledgedThisExecution or WarningOverlay.Visible then return end
+			DoNotShowAgain = false
+			UpdateWarningCheckbox()
+			WarningOverlay.Visible = true
+			WarningOverlay.BackgroundTransparency = 1
+			WarningPopup.Position = UDim2.new(0.5, 0, -0.35, 0)
+			local FadeIn = WarningTweenService:Create(WarningOverlay, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0.38})
+			local DropIn = WarningTweenService:Create(WarningPopup, TweenInfo.new(0.46, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Position = UDim2.new(0.5, 0, 0.5, 0)})
+			FadeIn:Play()
+			DropIn:Play()
+		end
+
 		local function IsFile(Path)
 			local Checker = GetFileFunction("isfile")
 			if Checker then
@@ -23343,7 +24235,7 @@ Main = (function()
 				if Success then return Result == true end
 			end
 			local NormalizedPath = tostring(Path):gsub("\\", "/")
-			local Folder = NormalizedPath:match("^(.*)/[^/]+$") or "dex/plugins"
+			local Folder = NormalizedPath:match("^(.*)/[^/]+$") or "VD/plugins"
 			local Leaf = NormalizedPath:match("([^/]+)$")
 			local Lister = GetFileFunction("listfiles")
 			if Lister then
@@ -23365,13 +24257,13 @@ Main = (function()
 		end
 
 		local function GetPluginPath(Path)
-			return "dex/plugin_sources/" .. GetPluginBase(Path) .. ".lua"
+			return "VD/plugin_sources/" .. GetPluginBase(Path) .. ".lua"
 		end
 
 		local function GetPluginFiles()
 			local Lister = GetFileFunction("listfiles")
 			if not Lister then return nil, "listfiles is unavailable" end
-			local Success, Files = pcall(Lister, "dex/plugins")
+			local Success, Files = pcall(Lister, "VD/plugins")
 			if not Success or type(Files) ~= "table" then return nil, tostring(Files or "Could not list plugins") end
 			local PluginFiles = {}
 			for _, Path in ipairs(Files) do
@@ -23387,11 +24279,11 @@ Main = (function()
 		local AddTitle = MakeLabel(AddPage, "Community Plugins", UDim2.fromOffset(10, 7), UDim2.new(1, -20, 0, 24), 16, TextColor, true)
 		PluginUrlBox = MakeInput(AddPage, "Paste GitHub plugin URL (.lua / .luau)", UDim2.fromOffset(10, 39), UDim2.new(1, -20, 0, 32), false)
 		PluginUrlBox.ClearTextOnFocus = false
-		local StatusOnAdd = MakeLabel(AddPage, "Ready.", UDim2.fromOffset(10, 122), UDim2.new(1, -20, 0, 42), 12, MutedColor, false)
+		local StatusOnAdd = MakeLabel(AddPage, "", UDim2.fromOffset(10, 122), UDim2.new(1, -20, 0, 42), 12, MutedColor, false)
 		StatusLabel = StatusOnAdd
 		local AddPluginButton
 
-		local TutorialTitle = MakeLabel(TutorialPage, "Plugin Maker Tutorial", UDim2.fromOffset(10, 7), UDim2.new(1, -104, 0, 24), 16, TextColor, true)
+		local TutorialTitle = MakeLabel(TutorialPage, "Plugin Development Guide", UDim2.fromOffset(10, 7), UDim2.new(1, -104, 0, 24), 16, TextColor, true)
 		MakeButton(TutorialPage, "Back", UDim2.new(1, -94, 0, 7), UDim2.fromOffset(84, 26), function() ShowPage("Add") end)
 		local TutorialScroll = Instance.new("ScrollingFrame")
 		TutorialScroll.Name = "PluginTutorialScroll"
@@ -23423,73 +24315,543 @@ Main = (function()
 		TutorialText.TextYAlignment = Enum.TextYAlignment.Top
 		TutorialText.TextWrapped = true
 		TutorialText.RichText = false
-		TutorialText.Text = [=[VALM DEX COMMUNITY PLUGINS
+		TutorialText.Text = [=[VALM DEX COMMUNITY PLUGIN DEVELOPMENT GUIDE
+Complete reference for the community plugin API currently built into Valm Dex.
 
-1. CREATE YOUR PLUGIN
-Create a file named MyPlugin.lua. The file must return a table with an Init function. Valm calls Init(Api) after the plugin is installed and Dex has restarted.
+============================================================
+1. WHAT A PLUGIN IS
+============================================================
+A community plugin is a Lua or Luau file that Valm Dex loads during startup. A plugin can create its own Dex window, organize controls into sections, react to user input, display notifications, read Roblox services, get the local player, read the current theme, copy text, and share callable functions with other plugins.
+
+Plugins run with the executor permissions available to Valm Dex. Treat every plugin as executable code. Installing a file does not make its author trustworthy, and a successful syntax check does not prove that the code is safe.
+
+============================================================
+2. YOUR FIRST PLUGIN
+============================================================
+Create a file named MyPlugin.lua. The recommended format is a table with metadata and one Init(Api) function. The file must return that table.
 
 return {
     Name = "My First Plugin",
+    FriendlyName = "My First Plugin",
     Version = "1.0.0",
     Author = "Your Name",
-    Description = "A simple Valm Dex plugin",
+    Description = "A beginner Valm Dex plugin",
     Icon = "rbxassetid://1234567890",
     Init = function(Api)
-        local Tab = Api:CreateTab("My Plugin", "rbxassetid://1234567890")
-        local Section = Tab:AddSection("Example", "MY FIRST TOOL")
-        Section:AddLabel("Plugin loaded successfully")
-        Section:AddButton("Test", function()
+        local Tab = Api:CreateTab("My First Plugin", "rbxassetid://1234567890")
+        local Section = Tab:AddSection("Main", "My first plugin section")
+
+        Section:AddLabel("The plugin loaded successfully")
+        Section:AddButton("Test notification", function()
             Api:Notify("Hello from my plugin", 3)
         end)
     end
 }
 
-2. INSTALL FROM GITHUB
-Upload the .lua or .luau file to a public GitHub repository. Copy its raw.githubusercontent.com URL, paste it into the URL box on the Add page, and press Add Plugin. A GitHub /blob/ URL is also accepted and converted to a raw URL. The file must end in .lua or .luau.
+The Init function receives the Valm Plugin API table. Create your window and controls inside Init. The plugin manager wraps this recommended format for Valm's internal plugin loader.
 
-3. SUPPORTED PLUGIN API
-Api:CreateTab(Name, Icon) creates a window and returns a Tab.
-Api:Notify(Message, Duration) displays a Valm notification.
-Api:GetService(ServiceName) safely gets a Roblox service.
-Api:GetLocalPlayer() returns the local Player.
-Api:GetTheme() returns a copy of the active theme values.
-Api:GetVersion() returns the Valm Dex version.
-Api:Copy(Text) copies text when the executor exposes a clipboard function.
-Api:RegisterFunction(PluginName, FunctionName, Callback) registers a callable plugin function.
-Api:CallFunction(PluginName, FunctionName, ...) calls a registered plugin function.
+PLUGIN METADATA
+Name            Internal plugin name.
+FriendlyName    Name displayed in the Dex app list when supplied.
+Version         Plugin version text.
+Author          Author name.
+Description     Short plugin description.
+Icon            Plugin icon asset ID or image value.
+Texture         Alternative icon field.
+TextureId       Alternative icon field.
+PluginData      Optional table containing Name, FriendlyName, Author, Version, Description, and Icon.
 
-4. TAB AND SECTION CONTROLS
-Tab:AddSection(Name, Subtitle) creates a section.
-Tab:SetTitle(Text) changes the plugin window title.
-Tab:Close() closes the plugin window.
-Tab:Destroy() closes the plugin window.
-Section:AddLabel(Text, AllowEdit) adds a label. Its result supports SetValue(Text) and GetValue().
-Section:AddParagraph(Title, Description) adds a description. Its result supports SetValue(Text), SetTitle(Text), and SetDescription(Text).
-Section:AddHeader(Text) adds a bold header.
-Section:AddDivider() adds a theme-colored divider.
-Section:AddSpacer(Height) adds vertical spacing.
-Section:AddButton(Name, Callback) adds a button.
-Section:AddFunction(Name, Callback) adds a button and returns the callback wrapper and button.
-Section:AddToggle(Name, Callback) adds a toggle and returns a function that sets its state.
-Section:AddSlider(Name, Minimum, Maximum, Default, Callback) adds a slider. Its result supports SetValue(Number) and GetValue().
-Section:AddProgressBar(Name, Default, Callback) adds a progress indicator. Its result supports SetValue(Number), GetValue(), and Instance.
-Section:AddColorpicker(Name, DefaultColor, Callback) accepts Color3 or a hex color string. Its result supports SetHexValue(Hex) and SetRGBValue(Color3).
-Section:AddDropdown(Name, Items, Callback) cycles through options. Its result supports Select(Text), ChangeItems(Items), and GetValue().
-Section:AddPlayerDropdown(Name, Callback) cycles through current players.
-Section:AddTextArea(Name, DefaultText, Callback) adds a multiline editor. Its result supports SetValue(Text), GetValue(), and Focus().
-Section:AddImage(ImageId, Height) adds an image using an asset ID or image URL. Its result supports SetImage(ImageId).
-Section:AddTextBox(Name, Callback) calls back with the text and EnterPressed value when focus is lost.
-Section:AddKeybind(Name, DefaultKey, Callback) runs the callback when the selected key is pressed.
+Icon, Texture, and TextureId are accepted as top-level icon values. PluginData.Icon is also supported. If the icon is omitted, Valm may use the icon captured from the plugin's created tab.
 
-5. PLUGIN FORMATS
-The simple format shown above is recommended. Existing module plugins that return both InitDeps(Dependencies) and Main() are still supported. Plugin source is syntax-checked before installation, while plugin code itself runs with the executor permissions available to Valm Dex.
+============================================================
+3. INSTALLING A PLUGIN
+============================================================
+1. Put the .lua or .luau file in a public GitHub repository.
+2. Copy its raw.githubusercontent.com URL.
+3. Open Valm Dex, open Plugins, and paste the URL into the Add page.
+4. Press Add Plugin.
+5. Valm downloads the source, checks that it can be compiled, checks for a supported entry point, and saves the plugin files.
+6. Restart Dex when prompted to load the newly installed or changed plugin.
 
-6. EDITING AND UPDATING
-Open Manage Plugins to edit or delete installed files. Editing a plugin saves its source and packaged loader. Installing, editing, or deleting asks whether to restart Dex now or later. Later keeps the file change for the next restart.
+A normal GitHub URL in this form is also accepted:
+https://github.com/OWNER/REPOSITORY/blob/BRANCH/PATH/PLUGIN.lua
 
-SECURITY
-A community plugin is executable Lua code. Review its source and only install plugins from authors you trust. A raw GitHub link is not a security guarantee.]=]
+Valm converts that /blob/ URL to the matching raw GitHub URL. The link must use HTTPS and end in .lua or .luau. The plugin source limit is 1 MB.
+
+Installed packaged plugins are saved in VD/plugins/. Editable original source is saved in VD/plugin_sources/. Files in VD/plugins/ are loaded on a later Valm Dex startup when the executor file APIs are available.
+
+============================================================
+4. THE VALM PLUGIN API
+============================================================
+All methods below are called on the Api value received by Init.
+
+Api:CreateTab(Name, Icon)
+Creates a plugin window and returns a Tab object. The default window size is 410 by 375. Name becomes the window title. Icon is stored as the plugin tab icon. Use Tab:AddSection() to add content.
+
+Api:Notify(Message, Duration)
+Displays a Valm notification. Message is converted to text. Duration is in seconds and defaults to 3 seconds.
+
+Api:GetService(ServiceName)
+Safely calls game:GetService(ServiceName). Returns the service when successful. On failure it returns nil and an error message.
+
+Api:GetLocalPlayer()
+Returns the local Player available to Valm Dex.
+
+Api:GetTheme()
+Returns a new table containing a copy of the active theme key/value pairs. Changing the returned table does not directly change the active Dex theme.
+
+Api:GetVersion()
+Returns the current Valm Dex version as text.
+
+Api:Copy(Text)
+Copies text through the executor clipboard function. Returns true on success. Returns false and an error message when clipboard support is unavailable or copying fails.
+
+Api:RegisterFunction(PluginName, FunctionName, Callback)
+Registers a callback under the key PluginName:FunctionName. Callback must be a function. Returns a callable wrapper that runs the registered callback safely.
+
+Api:CallFunction(PluginName, FunctionName, ...)
+Calls a function previously registered with the same plugin name and function name. Any extra arguments are forwarded to the callback. Returns false and an error message when that key is not registered.
+
+Api.LastCreatedWindow
+The most recently created plugin window, set by Api:CreateTab().
+
+Api.LastCreatedTab
+The most recently created Tab object, set by Api:CreateTab().
+
+============================================================
+5. TAB METHODS
+============================================================
+local Tab = Api:CreateTab("Example", "rbxassetid://1234567890")
+
+Tab:AddSection(SectionName, Subtitle)
+Creates a section inside the plugin window and returns a Section object. Subtitle is optional. Add controls to the returned Section.
+
+Tab:SetTitle(NewTitle)
+Changes the plugin window title.
+
+Tab:Close()
+Closes the plugin window when it is open.
+
+Tab:Destroy()
+Closes the plugin window. It currently behaves the same as Tab:Close().
+
+Tab.Window
+The underlying Valm window object.
+
+Tab.Scroll
+The ScrollingFrame that contains the plugin sections. It automatically grows its canvas as content is added.
+
+============================================================
+6. SECTION LAYOUT METHODS
+============================================================
+local Section = Tab:AddSection("Settings", "Change the plugin options")
+
+Section:AddHeader(Text)
+Adds a bold header row. Returns the created TextLabel instance.
+
+Section:AddDivider()
+Adds a thin horizontal divider using the active theme highlight color. Returns the created Frame.
+
+Section:AddSpacer(Height)
+Adds transparent vertical spacing. Height defaults to 8 pixels and is clamped between 1 and 100. Returns the created Frame.
+
+Section.Frame
+The Frame containing the section title, optional subtitle, and controls.
+
+Section.Items
+The transparent Frame that contains the section controls.
+
+============================================================
+7. DISPLAY CONTROLS
+============================================================
+Section:AddLabel(Text, AllowEdit)
+Creates a text label. Set AllowEdit to true to make the text a user-editable TextBox. Returns a control object with:
+Label:SetValue(Text)     Changes the displayed text.
+Label:GetValue()         Returns the current text.
+Label.Instance           The underlying TextLabel or TextBox.
+
+Section:AddParagraph(Title, Description)
+Creates a title and description block. Returns a control object with:
+Paragraph:SetValue(Text)           Changes the description.
+Paragraph:SetTitle(Text)           Changes the title.
+Paragraph:SetDescription(Text)     Changes the description.
+Paragraph.Instance                 The containing Frame.
+
+Section:AddImage(ImageId, Height)
+Creates an image. ImageId may be a numeric asset ID, an rbxassetid value, or an image URL accepted by Roblox. Height defaults to 100 pixels and is clamped between 32 and 256. Returns a control object with:
+ImageControl:SetImage(ImageId)     Changes the displayed image.
+ImageControl.Instance              The ImageLabel.
+ImageControl.Frame                 The containing Frame.
+
+============================================================
+8. ACTION CONTROLS
+============================================================
+Section:AddButton(Name, Callback)
+Creates a clickable button. Callback runs when the button is activated. Returns the TextButton instance.
+
+Section:AddFunction(Name, Callback)
+Creates a button and a callable wrapper around the same callback. Returns two values:
+local Action, Button = Section:AddFunction("Run action", function(Value)
+    Api:Notify("Action received: " .. tostring(Value), 3)
+end)
+
+Action("Manual call")
+Button is the created TextButton. Clicking it runs the callback without extra arguments.
+
+Section:AddToggle(Name, Callback)
+Creates an OFF/ON button. Callback receives a boolean whenever the user clicks the toggle or the returned setter is called. The initial state is false. Returns a setter function:
+local SetEnabled = Section:AddToggle("Enabled", function(Enabled)
+    Api:Notify("Enabled: " .. tostring(Enabled), 2)
+end)
+
+SetEnabled(true)
+SetEnabled(false)
+
+Section:AddKeybind(Name, DefaultKey, Callback)
+Creates a keybind button. The default key text is "None" when omitted. Click the button, then press a keyboard key to assign it. Callback runs when that key is pressed later. Processed input is ignored. The callback receives no arguments.
+
+============================================================
+9. VALUE CONTROLS
+============================================================
+Section:AddSlider(Name, Minimum, Maximum, Default, Callback)
+Creates a draggable numeric slider. Minimum and Maximum define its range; reversed bounds are swapped. Default is clamped into the range. Callback receives the new number while dragging or when SetValue is called. Returns:
+Slider:SetValue(Number)     Sets the slider and calls Callback.
+Slider:GetValue()           Returns the current number.
+
+Section:AddProgressBar(Name, Default, Callback)
+Creates a progress bar with a value from 0 to 100. The default is 0. Values are clamped to that range. Returns:
+Progress:SetValue(Number)  Updates the bar and calls Callback with the new number.
+Progress:GetValue()        Returns the current number.
+Progress.Instance          The containing Frame.
+
+Section:AddColorpicker(Name, DefaultColor, Callback)
+Creates a color text input. DefaultColor accepts a Color3 value or a six-digit hex value such as "FFFFFF" or "#FFFFFF". Callback receives a Color3 when the value is changed. Returns:
+Color:SetHexValue(Hex)     Sets a valid six-digit hex value and calls Callback.
+Color:SetRGBValue(Color3)  Sets a Color3 value and calls Callback.
+Color:GetValue()           Returns the current Color3.
+Color.Instance             The containing Frame.
+
+Section:AddDropdown(Name, Items, Callback)
+Creates a dropdown-style button that cycles through the supplied array of strings or values. The first item is selected initially. Clicking the button advances to the next item. Callback receives the selected value. Returns:
+Dropdown.Select(Value)           Selects a value that exists in the options and calls Callback.
+Dropdown:ChangeItems(NewItems)   Replaces the options and selects the first new item.
+Dropdown:GetValue()              Returns the selected value.
+
+Important: call Select with dot syntax as shown. ChangeItems and GetValue can be called with colon syntax.
+
+Section:AddPlayerDropdown(Name, Callback)
+Creates a button that cycles through the players currently in the server. The player list is refreshed each time the button is clicked. Callback receives the selected Player instance. Returns the created TextButton.
+
+============================================================
+10. TEXT INPUT CONTROLS
+============================================================
+Section:AddTextBox(Name, Callback)
+Creates a one-line text input. Name is used as its placeholder. Callback runs when the input loses focus and receives:
+Text          The current input string.
+EnterPressed  True when Enter caused the focus loss, otherwise false.
+Returns the TextBox instance.
+
+Section:AddTextArea(Name, DefaultText, Callback)
+Creates a multiline text editor. Returns a control object with:
+TextArea:SetValue(Text)    Replaces the text.
+TextArea:GetValue()        Returns the current text.
+TextArea:Focus()           Focuses the input.
+TextArea.Instance          The underlying TextBox.
+
+Its callback runs when focus is lost and receives the current text and the EnterPressed boolean, just like AddTextBox.
+
+============================================================
+11. COMPLETE EXAMPLE USING THE SUPPORTED CONTROLS
+============================================================
+This example is designed as a reference. Remove the controls your plugin does not need.
+
+return {
+    Name = "Control Showcase",
+    FriendlyName = "Control Showcase",
+    Version = "1.0.0",
+    Author = "Your Name",
+    Description = "Example of the Valm Dex plugin controls",
+    Icon = "rbxassetid://1234567890",
+    Init = function(Api)
+        local Tab = Api:CreateTab("Control Showcase", "rbxassetid://1234567890")
+        local Section = Tab:AddSection("Controls", "Supported plugin components")
+
+        Section:AddHeader("Display")
+        local Status = Section:AddLabel("Waiting")
+        local Description = Section:AddParagraph("Plugin status", "This paragraph can be changed at runtime.")
+        Section:AddImage("1234567890", 72)
+        Section:AddDivider()
+        Section:AddSpacer(8)
+
+        Section:AddHeader("Actions")
+        Section:AddButton("Notify", function()
+            Api:Notify("Button activated", 3)
+        end)
+
+        local RunAction, ActionButton = Section:AddFunction("Function button", function(Value)
+            Api:Notify("Function value: " .. tostring(Value), 3)
+        end)
+        RunAction("Called from code")
+
+        local SetEnabled = Section:AddToggle("Enabled", function(Enabled)
+            Status:SetValue("Enabled: " .. tostring(Enabled))
+        end)
+        SetEnabled(true)
+        SetEnabled(false)
+
+        Section:AddHeader("Values")
+        local Progress = Section:AddProgressBar("Progress", 25, function(Value)
+            Status:SetValue("Progress: " .. tostring(Value))
+        end)
+        Progress:SetValue(50)
+
+        local Slider = Section:AddSlider("Power", 0, 100, 25, function(Value)
+            Status:SetValue("Power: " .. tostring(Value))
+        end)
+        Slider:SetValue(40)
+
+        local Color = Section:AddColorpicker("Tint", "FFFFFF", function(Color3Value)
+            Status:SetValue("Color changed")
+        end)
+        Color:SetHexValue("FF8800")
+        Color:SetRGBValue(Color3.fromRGB(255, 255, 255))
+
+        local Dropdown = Section:AddDropdown("Mode", {"Safe", "Normal", "Fast"}, function(Value)
+            Status:SetValue("Mode: " .. tostring(Value))
+        end)
+        Dropdown.Select("Fast")
+        Dropdown:ChangeItems({"Safe", "Normal"})
+
+        Section:AddPlayerDropdown("Target", function(Player)
+            Status:SetValue("Target: " .. Player.Name)
+        end)
+
+        Section:AddHeader("Input")
+        local SingleLine = Section:AddTextBox("Enter a value", function(Text, EnterPressed)
+            Status:SetValue(Text)
+        end)
+
+        local MultiLine = Section:AddTextArea("Notes", "Write something here", function(Text, EnterPressed)
+            Status:SetValue("Notes updated")
+        end)
+        MultiLine:Focus()
+
+        Section:AddKeybind("Action key", "F6", function()
+            Api:Notify("Keybind activated", 2)
+        end)
+
+        Description:SetTitle("Updated plugin status")
+        Description:SetDescription("Use the returned control objects to update UI values.")
+    end
+}
+
+============================================================
+12. SHARING FUNCTIONS BETWEEN PLUGINS
+============================================================
+A registered function is stored in the current Valm Dex session under its plugin name and function name. Both names must match when calling it.
+
+local SendMessage = Api:RegisterFunction("ExamplePlugin", "SendMessage", function(Message)
+    Api:Notify(tostring(Message), 3)
+end)
+
+SendMessage("Hello")
+Api:CallFunction("ExamplePlugin", "SendMessage", "Called through the API")
+
+RegisterFunction returns a callable wrapper. CallFunction returns false and an error string if no matching function has been registered. Registered functions are runtime functions; this API does not save them across restarts.
+
+============================================================
+13. USING ROBLOX SERVICES AND THE LOCAL PLAYER
+============================================================
+local Players = Api:GetService("Players")
+local LocalPlayer = Api:GetLocalPlayer()
+local Workspace = Api:GetService("Workspace")
+
+if Players and LocalPlayer then
+    Api:Notify("Hello " .. LocalPlayer.Name, 3)
+end
+
+GetService is protected with pcall. Check its return value before using it. A service lookup can return nil and an error message.
+
+============================================================
+14. THEME AND VERSION INFORMATION
+============================================================
+local Theme = Api:GetTheme()
+local Version = Api:GetVersion()
+
+Theme is a copy of the active theme table. It is useful for reading theme values, but editing the returned copy does not apply a new Dex theme. GetVersion returns a string.
+
+============================================================
+15. ADVANCED MODULE PLUGIN FORMAT
+============================================================
+The plugin manager also accepts the older module format that returns both InitDeps(Dependencies) and Main(). Use the simple Init(Api) format for new plugins unless you specifically need the dependency module interface.
+
+local Dependencies = {}
+
+return {
+    PluginData = {
+        Name = "AdvancedExample",
+        FriendlyName = "Advanced Example",
+        Author = "Your Name",
+        Version = "1.0.0",
+        Description = "Advanced module-style plugin",
+        Icon = "rbxassetid://1234567890"
+    },
+    InitDeps = function(NewDependencies)
+        Dependencies = NewDependencies
+    end,
+    Main = function()
+        return {
+            PluginData = {
+                Name = "AdvancedExample",
+                FriendlyName = "Advanced Example"
+            },
+            Init = function()
+                local Api = Dependencies.PluginAPI
+                local Tab = Api:CreateTab("Advanced Example")
+                local Section = Tab:AddSection("Main")
+                Section:AddLabel("Loaded through InitDeps and Main")
+            end
+        }
+    end
+}
+
+InitDeps receives the dependency table before Main is called. Main must return a module-data table with an Init function. Valm calls that Init function during plugin initialization.
+
+The dependency table currently contains these entries:
+Main, Lib, Apps, Settings, AIProviderNames, AIProviderProfiles, BuildAIProviderEndpoint, AIBeautifierPluginSettings, ResolveAIBeautifierPluginConfig, GetPluginAIConfig, GetSharedAIProviderKey, RunBeautify, PluginAIConfig, API, RMD, env, service, plr, create, createSimple, PluginAPI.
+
+Some entries are internal Valm systems and may change between releases. Their presence does not mean every entry is a stable public API. Prefer the documented PluginAPI methods for normal community plugins.
+
+============================================================
+16. MANAGING INSTALLED PLUGINS
+============================================================
+Add Plugin downloads and installs a supported GitHub source file.
+Manage opens the installed plugin list and shows the number of installed files.
+Refresh rebuilds the installed plugin list.
+Edit opens the saved original source when available. If original source is unavailable, the packaged plugin file is opened instead.
+Save Source checks the edited file for syntax errors before saving. For an original source file, Valm rebuilds its packaged adapter as well.
+Delete removes the installed plugin file and its matching saved source file when available.
+
+Install, edit, and delete changes prompt you to restart Dex. Restart Now applies the file change by restarting. Later leaves the changed files in place for a later restart. Editing files does not hot-reload an already running plugin.
+
+============================================================
+17. ERRORS AND CALLBACK BEHAVIOR
+============================================================
+Plugin callback errors are caught with pcall and reported through a Valm Plugin warning. A callback error should not be treated as proof that the entire plugin is safe or unaffected.
+
+GetService and Copy return success information instead of guaranteeing the operation succeeded. Check their return values.
+
+Dropdown.Select only accepts values that exist in the current option list. ChangeItems replaces the list and selects its first item without invoking the dropdown callback.
+
+AddToggle starts OFF. Its returned setter changes the visual state and invokes the callback.
+
+AddProgressBar and AddSlider invoke their callbacks when SetValue is called. Their initial setup does not invoke the callback.
+
+TextBox and TextArea callbacks run when focus is lost. The second callback argument reports whether Enter caused that focus loss.
+
+Keybind callbacks receive no arguments. The user must click the keybind control and press a keyboard key to assign it.
+
+============================================================
+18. SECURITY CHECKLIST
+============================================================
+Read the complete source before installing a plugin. Look for unexpected HTTP requests, clipboard access, file reads or writes, remote code loading, loadstring usage, credential collection, and code that sends data to unknown servers. Obfuscation makes review harder; do not run a plugin just because someone claims it is safe or has deobfuscated it.
+
+A GitHub raw URL is only a download location. It is not a security certification. Valm's installation syntax check checks whether source can be compiled and has an accepted entry point; it is not a malware scan or sandbox. Only install code you understand and trust.
+
+============================================================
+19. QUICK API INDEX
+============================================================
+Plugin API:
+CreateTab, Notify, GetService, GetLocalPlayer, GetTheme, GetVersion, Copy, RegisterFunction, CallFunction.
+
+Tab:
+AddSection, SetTitle, Close, Destroy.
+
+Section layout:
+AddHeader, AddDivider, AddSpacer.
+
+Display:
+AddLabel, AddParagraph, AddImage.
+
+Actions:
+AddButton, AddFunction, AddToggle, AddKeybind.
+
+Values:
+AddSlider, AddProgressBar, AddColorpicker, AddDropdown, AddPlayerDropdown.
+
+Text input:
+AddTextBox, AddTextArea.
+
+This guide describes the plugin API implemented in this Valm Dex build. If a method is not listed here, do not assume it is supported by the community plugin API.]=]
 		TutorialText.Parent = TutorialScroll
+
+		local LibraryTitle = MakeLabel(LibraryPage, "Plugin Library", UDim2.fromOffset(10, 8), UDim2.new(1, -112, 0, 25), 16, TextColor, true)
+		local LibraryBackButton = MakeButton(LibraryPage, "Back", UDim2.new(1, -94, 0, 7), UDim2.fromOffset(84, 26), function() ShowPage("Add") end)
+		local LibrarySearchBox = MakeInput(LibraryPage, "Search approved plugins...", UDim2.fromOffset(8, 38), UDim2.new(1, -104, 0, 27), false)
+		LibrarySearchBox.ClearTextOnFocus = false
+		local LibrarySearchButton = MakeButton(LibraryPage, "Search", UDim2.new(1, -90, 0, 38), UDim2.fromOffset(82, 27), function() end)
+		local LibraryStatus = MakeLabel(LibraryPage, "Connect your Supabase project to browse the community Library.", UDim2.fromOffset(9, 67), UDim2.new(1, -18, 0, 23), 10, MutedColor, false)
+		local LibraryList = Instance.new("ScrollingFrame")
+		LibraryList.Name = "OnlinePluginList"
+		LibraryList.BackgroundTransparency = 1
+		LibraryList.BorderSizePixel = 0
+		LibraryList.Position = UDim2.fromOffset(8, 92)
+		LibraryList.Size = UDim2.new(1, -16, 1, -132)
+		LibraryList.CanvasSize = UDim2.new(0, 0, 0, 0)
+		LibraryList.ScrollBarThickness = 5
+		LibraryList.Active = true
+		LibraryList.Parent = LibraryPage
+		local LibraryListLayout = Instance.new("UIListLayout")
+		LibraryListLayout.Padding = UDim.new(0, 5)
+		LibraryListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		LibraryListLayout.Parent = LibraryList
+		local LibraryEmptyLabel = MakeLabel(LibraryList, "No approved plugins were found.", UDim2.fromOffset(4, 0), UDim2.new(1, -8, 0, 30), 11, MutedColor, false)
+		local LibraryAccountButton = MakeButton(LibraryPage, "Account", UDim2.new(0, 8, 1, -33), UDim2.new(0.333, -10, 0, 27), function() ShowPage("LibraryAccount") end)
+		local LibrarySubmitButton = MakeButton(LibraryPage, "Submit Plugin", UDim2.new(0.333, 2, 1, -33), UDim2.new(0.333, -10, 0, 27), function() ShowPage("LibrarySubmit") end)
+		local LibraryRefreshButton = MakeButton(LibraryPage, "Refresh", UDim2.new(0.666, -4, 1, -33), UDim2.new(0.334, -4, 0, 27), function() end)
+
+		local LibraryAccountTitle = MakeLabel(LibraryAccountPage, "Library Account / Connection", UDim2.fromOffset(10, 8), UDim2.new(1, -112, 0, 24), 14, TextColor, true)
+		MakeButton(LibraryAccountPage, "Back", UDim2.new(1, -94, 0, 7), UDim2.fromOffset(84, 26), function() ShowPage("Library") end)
+		local LibraryUrlBox = MakeInput(LibraryAccountPage, "Supabase project URL", UDim2.fromOffset(8, 38), UDim2.new(1, -16, 0, 26), false)
+		local LibraryKeyBox = MakeInput(LibraryAccountPage, "Supabase publishable key (sb_publishable_...)", UDim2.fromOffset(8, 68), UDim2.new(1, -16, 0, 26), false)
+		local LibraryEmailBox = MakeInput(LibraryAccountPage, "Email address", UDim2.fromOffset(8, 98), UDim2.new(1, -16, 0, 26), false)
+		local LibraryPasswordBox = MakeInput(LibraryAccountPage, "Password", UDim2.fromOffset(8, 128), UDim2.new(1, -16, 0, 26), false)
+		pcall(function() LibraryPasswordBox.TextInputType = Enum.TextInputType.Password end)
+		local LibraryAccountStatus = MakeLabel(LibraryAccountPage, "Save your project connection, then sign in or create an account.", UDim2.fromOffset(9, 158), UDim2.new(1, -18, 0, 37), 10, MutedColor, false)
+		local LibrarySaveConfigButton = MakeButton(LibraryAccountPage, "Save", UDim2.new(0, 8, 1, -61), UDim2.new(0.5, -12, 0, 25), function() end)
+		local LibraryLoginButton = MakeButton(LibraryAccountPage, "Sign In", UDim2.new(0.5, 4, 1, -61), UDim2.new(0.5, -12, 0, 25), function() end)
+		local LibrarySignupButton = MakeButton(LibraryAccountPage, "Create Account", UDim2.new(0, 8, 1, -32), UDim2.new(0.5, -12, 0, 25), function() end)
+		local LibraryLogoutButton = MakeButton(LibraryAccountPage, "Sign Out", UDim2.new(0.5, 4, 1, -32), UDim2.new(0.5, -12, 0, 25), function() end)
+
+		local LibrarySubmitTitle = MakeLabel(LibrarySubmitPage, "Submit a Plugin for Review", UDim2.fromOffset(10, 8), UDim2.new(1, -112, 0, 24), 14, TextColor, true)
+		MakeButton(LibrarySubmitPage, "Back", UDim2.new(1, -94, 0, 7), UDim2.fromOffset(84, 26), function() ShowPage("Library") end)
+		local LibraryPluginNameBox = MakeInput(LibrarySubmitPage, "Plugin name", UDim2.fromOffset(8, 38), UDim2.new(0.68, -10, 0, 25), false)
+		local LibraryPluginVersionBox = MakeInput(LibrarySubmitPage, "Version", UDim2.new(0.68, 1, 0, 38), UDim2.new(0.32, -9, 0, 25), false)
+		LibraryPluginVersionBox.Text = "1.0.0"
+		local LibraryPluginDescriptionBox = MakeInput(LibrarySubmitPage, "Short description (max 500 characters)", UDim2.fromOffset(8, 67), UDim2.new(1, -16, 0, 26), false)
+		local LibraryPluginIconBox = MakeInput(LibrarySubmitPage, "Optional HTTPS icon URL", UDim2.fromOffset(8, 97), UDim2.new(1, -16, 0, 26), false)
+		local LibrarySourceLabel = MakeLabel(LibrarySubmitPage, "Plugin source (.lua / .luau, maximum 256 KB)", UDim2.fromOffset(9, 125), UDim2.new(1, -18, 0, 18), 10, MutedColor, false)
+		local LibraryPluginSourceBox = MakeInput(LibrarySubmitPage, "Paste the complete plugin source here", UDim2.fromOffset(8, 145), UDim2.new(1, -16, 1, -181), true)
+		LibraryPluginSourceBox.TextWrapped = false
+		LibraryPluginSourceBox.TextXAlignment = Enum.TextXAlignment.Left
+		LibraryPluginSourceBox.TextYAlignment = Enum.TextYAlignment.Top
+		LibraryPluginSourceBox.TextSize = 10
+		local LibrarySubmitStatus = MakeLabel(LibrarySubmitPage, "Submissions are reviewed before appearing publicly.", UDim2.fromOffset(9, 0), UDim2.new(1, -18, 0, 17), 9, MutedColor, false)
+		LibrarySubmitStatus.AnchorPoint = Vector2.new(0, 1)
+		LibrarySubmitStatus.Position = UDim2.new(0, 9, 1, -34)
+		LibrarySubmitStatus.Size = UDim2.new(1, -154, 0, 17)
+		local LibrarySendSubmissionButton = MakeButton(LibrarySubmitPage, "Submit for Review", UDim2.new(1, -132, 1, -32), UDim2.fromOffset(124, 26), function() end)
+
+		local LibraryPreviewTitle = MakeLabel(LibraryPreviewPage, "Plugin Source Review", UDim2.fromOffset(10, 8), UDim2.new(1, -112, 0, 24), 14, TextColor, true)
+		MakeButton(LibraryPreviewPage, "Back", UDim2.new(1, -94, 0, 7), UDim2.fromOffset(84, 26), function() ShowPage("Library") end)
+		local LibraryPreviewInfo = MakeLabel(LibraryPreviewPage, "Review the complete source before installing.", UDim2.fromOffset(9, 36), UDim2.new(1, -18, 0, 25), 10, MutedColor, false)
+		local LibraryPreviewSourceBox = MakeInput(LibraryPreviewPage, "Plugin source will appear here", UDim2.fromOffset(8, 64), UDim2.new(1, -16, 1, -108), true)
+		LibraryPreviewSourceBox.TextWrapped = false
+		LibraryPreviewSourceBox.TextXAlignment = Enum.TextXAlignment.Left
+		LibraryPreviewSourceBox.TextYAlignment = Enum.TextYAlignment.Top
+		LibraryPreviewSourceBox.TextSize = 10
+		LibraryPreviewSourceBox.TextEditable = false
+		local LibraryInstallButton = MakeButton(LibraryPreviewPage, "Install Reviewed Plugin", UDim2.new(1, -154, 1, -34), UDim2.fromOffset(146, 27), function() end)
 
 		local ManageTitle = MakeLabel(ManagePage, "Installed Plugins", UDim2.fromOffset(10, 8), UDim2.new(1, -112, 0, 22), 15, TextColor, true)
 		local ManageBackButton = MakeButton(ManagePage, "Back", UDim2.new(1, -94, 0, 7), UDim2.fromOffset(84, 26), function() ShowPage("Add") end)
@@ -23670,18 +25032,18 @@ A community plugin is executable Lua code. Review its source and only install pl
 		end
 
 		local function SavePlugin(PluginSource, WrappedSource, SuggestedName)
-			MakeFolder("dex")
-			MakeFolder("dex/plugins")
-			MakeFolder("dex/plugin_sources")
+			MakeFolder("VD")
+			MakeFolder("VD/plugins")
+			MakeFolder("VD/plugin_sources")
 			local FileBase = tostring(SuggestedName or "CommunityPlugin"):gsub("[^%w_%-]", "_")
 			if FileBase == "" then FileBase = "CommunityPlugin" end
-			local FilePath = "dex/plugins/" .. FileBase .. ".lua"
+			local FilePath = "VD/plugins/" .. FileBase .. ".lua"
 			local Suffix = 1
 			while IsFile(FilePath) do
 				Suffix += 1
-				FilePath = "dex/plugins/" .. FileBase .. "_" .. tostring(Suffix) .. ".lua"
+				FilePath = "VD/plugins/" .. FileBase .. "_" .. tostring(Suffix) .. ".lua"
 			end
-			local SourcePath = "dex/plugin_sources/" .. GetPluginBase(FilePath) .. ".lua"
+			local SourcePath = "VD/plugin_sources/" .. GetPluginBase(FilePath) .. ".lua"
 			local SourceSuccess, SourceError = WriteFile(SourcePath, PluginSource)
 			if not SourceSuccess then return false, "Could not save editable source: " .. tostring(SourceError) end
 			local PluginSuccess, PluginError = WriteFile(FilePath, WrappedSource)
@@ -23771,6 +25133,460 @@ A community plugin is executable Lua code. Review its source and only install pl
 			return true
 		end
 
+		local LibraryHttpService = game:GetService("HttpService")
+		local LibraryDefaultUrl = "https://nhwxcdbhnxtmlapfynqf.supabase.co"
+		local LibraryConfigPath = "VD/settings/library_config.json"
+		local LibrarySessionPath = "VD/settings/library_session.json"
+		local LibraryConfig = {Url = LibraryDefaultUrl, PublishableKey = ""}
+		local LibrarySession
+		local LibraryRows = {}
+		local SelectedLibraryPlugin
+		local SelectedLibrarySource
+		local LibrarySearchSerial = 0
+		local LibraryRefreshList
+
+		MakeFolder("VD")
+		MakeFolder("VD/settings")
+		MakeFolder("VD/plugins")
+		MakeFolder("VD/plugin_sources")
+
+		local function DecodeLibraryJson(Value)
+			if type(Value) ~= "string" or Value == "" then return nil end
+			local Success, Result = pcall(LibraryHttpService.JSONDecode, LibraryHttpService, Value)
+			return Success and type(Result) == "table" and Result or nil
+		end
+
+		local function EncodeLibraryJson(Value)
+			local Success, Result = pcall(LibraryHttpService.JSONEncode, LibraryHttpService, Value)
+			if Success and type(Result) == "string" then return Result end
+			return nil
+		end
+
+		local function LoadLibraryConfig()
+			local RawConfig = ReadFile(LibraryConfigPath)
+			local SavedConfig = DecodeLibraryJson(RawConfig)
+			if SavedConfig then
+				LibraryConfig.Url = tostring(SavedConfig.Url or LibraryDefaultUrl):gsub("%s+$", "")
+				LibraryConfig.PublishableKey = tostring(SavedConfig.PublishableKey or "")
+			end
+			LibraryUrlBox.Text = LibraryConfig.Url
+			LibraryKeyBox.Text = LibraryConfig.PublishableKey
+		end
+
+		local function SaveLibraryConfig()
+			local Url = tostring(LibraryUrlBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("/+$", "")
+			local Key = tostring(LibraryKeyBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if not Url:match("^https://[%w%.%-]+%.supabase%.co$") then
+				return false, "Enter a valid https://<project-ref>.supabase.co URL."
+			end
+			if Key == "" then return false, "Paste your Supabase publishable key. Do not use a secret or service-role key." end
+			LibraryConfig.Url = Url
+			LibraryConfig.PublishableKey = Key
+			local Encoded = EncodeLibraryJson(LibraryConfig)
+			if not Encoded then return false, "Could not encode Library settings." end
+			local Saved, SaveError = WriteFile(LibraryConfigPath, Encoded)
+			if not Saved then return false, "Could not save Library settings: " .. tostring(SaveError) end
+			return true
+		end
+
+		local function GetLibraryRequestFunctions()
+			local Requests = {}
+			pcall(function() AddReqFn(Requests, env and env.request) end)
+			pcall(function() AddReqFn(Requests, env and env.http_request) end)
+			pcall(function() AddReqFn(Requests, request) end)
+			pcall(function() AddReqFn(Requests, http_request) end)
+			pcall(function() AddReqFn(Requests, Syn and Syn.request) end)
+			pcall(function() AddReqFn(Requests, http and http.request) end)
+			pcall(function() AddReqFn(Requests, fluxus and fluxus.request) end)
+			pcall(function() AddReqFn(Requests, krnl and krnl.request) end)
+			return Requests
+		end
+
+		local function PerformLibraryHttpRequest(Method, Url, Headers, Body)
+			local Requests = GetLibraryRequestFunctions()
+			if #Requests == 0 then return nil, "Your executor does not expose request() or http_request()." end
+			local LastError = "No HTTP request provider succeeded."
+			for _, RequestFunction in ipairs(Requests) do
+				local RequestData = {Url = Url, Method = Method, Headers = Headers or {}}
+				if Body ~= nil then RequestData.Body = Body end
+				local RequestSuccess, Response = pcall(RequestFunction, RequestData)
+				if RequestSuccess then
+					if type(Response) == "string" then return 200, Response end
+					if type(Response) == "table" then
+						local StatusCode = tonumber(Response.StatusCode or Response.Status or Response.status_code) or 200
+						local ResponseBody = Response.Body or Response.body or Response.ResponseBody or Response.Response or Response.response or ""
+						if type(ResponseBody) ~= "string" then ResponseBody = tostring(ResponseBody) end
+						return StatusCode, ResponseBody
+					end
+					LastError = "The executor returned an unsupported HTTP response."
+				else
+					LastError = tostring(Response)
+				end
+			end
+			return nil, LastError
+		end
+
+		local function BuildLibraryFunctionUrl(Action, Query)
+			local Parts = {}
+			for Key, Value in pairs(Query or {}) do
+				Parts[#Parts + 1] = LibraryHttpService:UrlEncode(tostring(Key)) .. "=" .. LibraryHttpService:UrlEncode(tostring(Value))
+			end
+			table.sort(Parts)
+			local BaseUrl = tostring(LibraryConfig.Url):gsub("/+$", "")
+			local Url = BaseUrl .. "/functions/v1/plugin-library?action=" .. LibraryHttpService:UrlEncode(Action)
+			if #Parts > 0 then Url = Url .. "&" .. table.concat(Parts, "&") end
+			return Url
+		end
+
+		local function SendLibraryFunctionRequest(Method, Action, Query, Payload, AccessToken)
+			local Headers = {
+				apikey = LibraryConfig.PublishableKey,
+				["Content-Type"] = "application/json"
+			}
+			if AccessToken and AccessToken ~= "" then Headers.Authorization = "Bearer " .. AccessToken end
+			local Body = Payload and EncodeLibraryJson(Payload) or nil
+			if Payload and not Body then return nil, "Could not encode the Library request." end
+			return PerformLibraryHttpRequest(Method, BuildLibraryFunctionUrl(Action, Query), Headers, Body)
+		end
+
+		local function SendLibraryAuthRequest(Path, Payload)
+			local Headers = {
+				apikey = LibraryConfig.PublishableKey,
+				["Content-Type"] = "application/json"
+			}
+			local Body = EncodeLibraryJson(Payload)
+			if not Body then return nil, "Could not encode the authentication request." end
+			local BaseUrl = tostring(LibraryConfig.Url):gsub("/+$", "")
+			return PerformLibraryHttpRequest("POST", BaseUrl .. "/auth/v1/" .. Path, Headers, Body)
+		end
+
+		local function GetLibraryPayload(ResponseBody)
+			local Payload = DecodeLibraryJson(ResponseBody)
+			if not Payload then
+				local RawText = tostring(ResponseBody or "")
+				return nil, RawText ~= "" and RawText:sub(1, 240) or "Supabase returned an invalid JSON response."
+			end
+			if Payload.Success == false or Payload.error or Payload.msg or Payload.message then
+				return Payload, tostring(Payload.Error or Payload.error_description or Payload.msg or Payload.message or Payload.error or "The request failed.")
+			end
+			return Payload
+		end
+
+		local function SaveLibrarySession(SessionData)
+			local SessionToSave = {
+				AccessToken = tostring(SessionData.access_token or SessionData.AccessToken or ""),
+				RefreshToken = tostring(SessionData.refresh_token or SessionData.RefreshToken or ""),
+				ExpiresAt = os.time() + (tonumber(SessionData.expires_in) or 3600),
+				Email = tostring((SessionData.user and SessionData.user.email) or SessionData.Email or LibraryEmailBox.Text or "")
+			}
+			if SessionToSave.AccessToken == "" or SessionToSave.RefreshToken == "" then return false, "Supabase did not return a complete login session." end
+			local Encoded = EncodeLibraryJson(SessionToSave)
+			if not Encoded then return false, "Could not encode the login session." end
+			local Saved, SaveError = WriteFile(LibrarySessionPath, Encoded)
+			if not Saved then return false, "Could not save your login session: " .. tostring(SaveError) end
+			LibrarySession = SessionToSave
+			return true
+		end
+
+		local function LoadLibrarySession()
+			if type(LibrarySession) == "table" then return LibrarySession end
+			local RawSession = ReadFile(LibrarySessionPath)
+			local SavedSession = DecodeLibraryJson(RawSession)
+			if SavedSession and type(SavedSession.AccessToken) == "string" and type(SavedSession.RefreshToken) == "string" then
+				LibrarySession = SavedSession
+				return LibrarySession
+			end
+			return nil
+		end
+
+		local function ClearLibrarySession()
+			LibrarySession = nil
+			local Deleted = DeleteFile(LibrarySessionPath)
+			if not Deleted then WriteFile(LibrarySessionPath, "") end
+		end
+
+		local function GetLibraryAccessToken()
+			local Session = LoadLibrarySession()
+			if not Session then return nil, "Sign in to your Library account first." end
+			if tonumber(Session.ExpiresAt or 0) > os.time() + 90 then return Session.AccessToken end
+			local StatusCode, ResponseBody = SendLibraryAuthRequest("token?grant_type=refresh_token", {refresh_token = Session.RefreshToken})
+			if not StatusCode or StatusCode < 200 or StatusCode >= 300 then
+				ClearLibrarySession()
+				return nil, "Your Library login expired. Sign in again."
+			end
+			local Payload, PayloadError = GetLibraryPayload(ResponseBody)
+			if not Payload or not Payload.access_token or not Payload.refresh_token then
+				ClearLibrarySession()
+				return nil, PayloadError or "Could not refresh your Library login. Sign in again."
+			end
+			local Saved, SaveError = SaveLibrarySession(Payload)
+			if not Saved then return nil, SaveError end
+			return LibrarySession.AccessToken
+		end
+
+		local function SetLibraryAccountStatus(Message, IsError)
+			LibraryAccountStatus.Text = tostring(Message or "")
+			LibraryAccountStatus.TextColor3 = IsError and Color3.fromRGB(225, 125, 125) or MutedColor
+		end
+
+		local function UpdateLibraryAccountStatus()
+			local Session = LoadLibrarySession()
+			if Session then
+				SetLibraryAccountStatus("Signed in as " .. tostring(Session.Email or "your account") .. ". Your refresh token is stored locally in VD/settings.")
+			else
+				SetLibraryAccountStatus("Not signed in. Save the connection, then sign in or create an account.")
+			end
+		end
+
+		local function LoginToLibrary(IsSignup)
+			local SaveSuccess, SaveError = SaveLibraryConfig()
+			if not SaveSuccess then SetLibraryAccountStatus(SaveError, true); return end
+			local Email = tostring(LibraryEmailBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			local Password = tostring(LibraryPasswordBox.Text or "")
+			if Email == "" or not Email:find("@", 1, true) then SetLibraryAccountStatus("Enter a valid email address.", true); return end
+			if #Password < 6 then SetLibraryAccountStatus("Your password must contain at least 6 characters.", true); return end
+			SetLibraryAccountStatus(IsSignup and "Creating your account..." or "Signing in...", false)
+			task.spawn(function()
+				local AuthPath = IsSignup and "signup" or "token?grant_type=password"
+				local AuthPayload = IsSignup and {email = Email, password = Password, data = {username = Email:match("^([^@]+)") or "Community Member"}} or {email = Email, password = Password}
+				local StatusCode, ResponseBody = SendLibraryAuthRequest(AuthPath, AuthPayload)
+				if not StatusCode then SetLibraryAccountStatus("Network error: " .. tostring(ResponseBody), true); return end
+				local Payload, PayloadError = GetLibraryPayload(ResponseBody)
+				if StatusCode < 200 or StatusCode >= 300 then
+					local FailureText = PayloadError or ("Authentication failed (HTTP " .. tostring(StatusCode) .. ").")
+					if StatusCode == 401 and (FailureText == "" or FailureText == "The request failed.") then
+						FailureText = "Supabase rejected the API key or login request. Check that the saved key is the project's sb_publishable key or legacy anon key, not a secret/service-role key."
+					end
+					SetLibraryAccountStatus(FailureText .. " (HTTP " .. tostring(StatusCode) .. ").", true)
+					return
+				end
+				if not Payload then SetLibraryAccountStatus(PayloadError, true); return end
+				if not Payload.access_token then
+					if IsSignup then
+						SetLibraryAccountStatus("Account created. Check your email to confirm it, then sign in.", false)
+					else
+						SetLibraryAccountStatus("Supabase did not return a login token. Check email confirmation settings.", true)
+					end
+					return
+				end
+				local SessionSuccess, SessionError = SaveLibrarySession(Payload)
+				if not SessionSuccess then SetLibraryAccountStatus(SessionError, true); return end
+				LibraryPasswordBox.Text = ""
+				UpdateLibraryAccountStatus()
+				SetLibraryAccountStatus("Signed in as " .. Email .. ". You can now submit plugins.", false)
+			end)
+		end
+
+		local function DownloadLibrarySource(PluginRecord)
+			if type(PluginRecord) ~= "table" or type(PluginRecord.PluginId) ~= "string" then
+				LibraryStatus.Text = "This Library entry has an invalid ID."
+				return
+			end
+			LibraryStatus.Text = "Fetching " .. tostring(PluginRecord.Name or "plugin") .. " source for review..."
+			task.spawn(function()
+				local StatusCode, ResponseBody = SendLibraryFunctionRequest("GET", "download", {id = PluginRecord.PluginId})
+				if not StatusCode then LibraryStatus.Text = "Download request failed: " .. tostring(ResponseBody); return end
+				local Payload, PayloadError = GetLibraryPayload(ResponseBody)
+				if StatusCode < 200 or StatusCode >= 300 or not Payload or type(Payload.DownloadUrl) ~= "string" then
+					LibraryStatus.Text = PayloadError or ("Could not fetch plugin source (HTTP " .. tostring(StatusCode) .. ").")
+					return
+				end
+				local DownloadStatus, SourceText = PerformLibraryHttpRequest("GET", Payload.DownloadUrl, {})
+				if not DownloadStatus or DownloadStatus < 200 or DownloadStatus >= 300 or type(SourceText) ~= "string" or SourceText == "" then
+					LibraryStatus.Text = "Could not retrieve the source file: " .. tostring(SourceText or DownloadStatus)
+					return
+				end
+				SelectedLibraryPlugin = PluginRecord
+				SelectedLibrarySource = SourceText
+				LibraryPreviewTitle.Text = tostring(PluginRecord.Name or "Plugin")
+				LibraryPreviewInfo.Text = tostring(PluginRecord.AuthorName or "Unknown author") .. "  ·  v" .. tostring(PluginRecord.Version or "1.0.0") .. "  ·  " .. tostring(PluginRecord.DownloadCount or 0) .. " downloads"
+				LibraryPreviewSourceBox.Text = SourceText
+				ShowPage("LibraryPreview")
+			end)
+		end
+
+		local function CreateLibraryRow(PluginRecord, Order)
+			local Row = Instance.new("Frame")
+			Row.Name = "LibraryPluginRow"
+			Row.BackgroundColor3 = PanelColor
+			Row.BorderSizePixel = 0
+			Row.Size = UDim2.new(1, -6, 0, 48)
+			Row.LayoutOrder = Order
+			Row.Parent = LibraryList
+			local RowStroke = Instance.new("UIStroke")
+			RowStroke.Color = AccentColor
+			RowStroke.Transparency = 0.86
+			RowStroke.Parent = Row
+			local NameLabel = MakeLabel(Row, tostring(PluginRecord.Name or "Untitled Plugin"), UDim2.fromOffset(8, 3), UDim2.new(1, -90, 0, 19), 12, TextColor, true)
+			NameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local MetadataLabel = MakeLabel(Row, tostring(PluginRecord.AuthorName or "Unknown") .. "  ·  v" .. tostring(PluginRecord.Version or "1.0.0") .. "  ·  " .. tostring(PluginRecord.DownloadCount or 0) .. " downloads", UDim2.fromOffset(8, 23), UDim2.new(1, -90, 0, 17), 9, MutedColor, false)
+			MetadataLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			MakeButton(Row, "View", UDim2.new(1, -72, 0, 9), UDim2.fromOffset(64, 29), function() DownloadLibrarySource(PluginRecord) end)
+			LibraryRows[#LibraryRows + 1] = Row
+		end
+
+		local function UpdateLibraryCanvas()
+			local Height = LibraryListLayout.AbsoluteContentSize.Y + 8
+			LibraryList.CanvasSize = UDim2.new(0, 0, 0, Height)
+			LibraryList.CanvasPosition = Vector2.new(0, math.min(LibraryList.CanvasPosition.Y, math.max(Height - LibraryList.AbsoluteSize.Y, 0)))
+		end
+		LibraryListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(UpdateLibraryCanvas)
+		LibraryList.ChildAdded:Connect(function() task.defer(UpdateLibraryCanvas) end)
+		LibraryList.ChildRemoved:Connect(function() task.defer(UpdateLibraryCanvas) end)
+
+		LibraryRefreshList = function()
+			LibrarySearchSerial = LibrarySearchSerial + 1
+			local CurrentSerial = LibrarySearchSerial
+			for _, Row in ipairs(LibraryRows) do if Row and Row.Parent then Row:Destroy() end end
+			LibraryRows = {}
+			LibraryEmptyLabel.Visible = false
+			local SaveSuccess, SaveError = SaveLibraryConfig()
+			if not SaveSuccess then
+				LibraryEmptyLabel.Visible = true
+				LibraryEmptyLabel.Text = "Open Account and save your Supabase URL + publishable key."
+				LibraryStatus.Text = SaveError
+				return
+			end
+			LibraryStatus.Text = "Loading approved plugins..."
+			task.spawn(function()
+				local Query = {limit = 40, offset = 0}
+				local Search = tostring(LibrarySearchBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+				if Search ~= "" then Query.search = Search end
+				local StatusCode, ResponseBody = SendLibraryFunctionRequest("GET", "list", Query)
+				if CurrentSerial ~= LibrarySearchSerial then return end
+				if not StatusCode then
+					LibraryEmptyLabel.Visible = true
+					LibraryEmptyLabel.Text = "Could not connect. Check executor HTTP support and your project settings."
+					LibraryStatus.Text = tostring(ResponseBody)
+					task.defer(UpdateLibraryCanvas)
+					return
+				end
+				local Payload, PayloadError = GetLibraryPayload(ResponseBody)
+				if StatusCode < 200 or StatusCode >= 300 or not Payload then
+					LibraryEmptyLabel.Visible = true
+					LibraryEmptyLabel.Text = PayloadError or ("Library request failed (HTTP " .. tostring(StatusCode) .. ").")
+					LibraryStatus.Text = LibraryEmptyLabel.Text
+					task.defer(UpdateLibraryCanvas)
+					return
+				end
+				local PluginRecords = type(Payload.Plugins) == "table" and Payload.Plugins or {}
+				if #PluginRecords == 0 then
+					LibraryEmptyLabel.Visible = true
+					LibraryEmptyLabel.Text = Search ~= "" and "No approved plugins match that search." or "The Library is empty. Approved community plugins will appear here."
+				else
+					for Index, PluginRecord in ipairs(PluginRecords) do CreateLibraryRow(PluginRecord, Index) end
+				end
+				LibraryStatus.Text = tostring(#PluginRecords) .. (#PluginRecords == 1 and " approved plugin" or " approved plugins") .. " loaded. Review source before installing."
+				task.defer(UpdateLibraryCanvas)
+			end)
+		end
+
+		LibrarySearchButton.Activated:Connect(function() LibraryRefreshList() end)
+		LibraryRefreshButton.Activated:Connect(function() LibraryRefreshList() end)
+		LibrarySearchBox.FocusLost:Connect(function(EnterPressed) if EnterPressed then LibraryRefreshList() end end)
+		LibraryAccountButton.Activated:Connect(function() UpdateLibraryAccountStatus(); ShowPage("LibraryAccount") end)
+		LibrarySubmitButton.Activated:Connect(function()
+			local AccessToken, TokenError = GetLibraryAccessToken()
+			if not AccessToken then
+				SetLibraryAccountStatus(TokenError, true)
+				ShowPage("LibraryAccount")
+				return
+			end
+			LibrarySubmitStatus.Text = "Submissions are reviewed before appearing publicly."
+			ShowPage("LibrarySubmit")
+		end)
+		LibrarySaveConfigButton.Activated:Connect(function()
+			local SaveSuccess, SaveError = SaveLibraryConfig()
+			SetLibraryAccountStatus(SaveSuccess and "Supabase connection settings saved locally." or SaveError, not SaveSuccess)
+		end)
+		LibraryLoginButton.Activated:Connect(function() LoginToLibrary(false) end)
+		LibrarySignupButton.Activated:Connect(function() LoginToLibrary(true) end)
+		LibraryLogoutButton.Activated:Connect(function()
+			local Session = LoadLibrarySession()
+			if Session and Session.AccessToken and LibraryConfig.PublishableKey ~= "" then
+				task.spawn(function()
+					local Headers = {apikey = LibraryConfig.PublishableKey, ["Content-Type"] = "application/json", Authorization = "Bearer " .. Session.AccessToken}
+					local BaseUrl = tostring(LibraryConfig.Url):gsub("/+$", "")
+					PerformLibraryHttpRequest("POST", BaseUrl .. "/auth/v1/logout", Headers, "{}")
+				end)
+			end
+			ClearLibrarySession()
+			LibraryPasswordBox.Text = ""
+			SetLibraryAccountStatus("Signed out. Your local Library session was cleared.", false)
+		end)
+		LibrarySendSubmissionButton.Activated:Connect(function()
+			local AccessToken, TokenError = GetLibraryAccessToken()
+			if not AccessToken then
+				LibrarySubmitStatus.Text = TokenError
+				ShowPage("LibraryAccount")
+				SetLibraryAccountStatus(TokenError, true)
+				return
+			end
+			local PluginName = tostring(LibraryPluginNameBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			local PluginDescription = tostring(LibraryPluginDescriptionBox.Text or "")
+			local PluginVersion = tostring(LibraryPluginVersionBox.Text or "1.0.0"):gsub("^%s+", ""):gsub("%s+$", "")
+			local PluginIcon = tostring(LibraryPluginIconBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			local PluginSource = tostring(LibraryPluginSourceBox.Text or "")
+			if #PluginName < 2 or #PluginName > 50 then LibrarySubmitStatus.Text = "Plugin name must be 2 to 50 characters."; return end
+			if #PluginDescription > 500 then LibrarySubmitStatus.Text = "Description cannot exceed 500 characters."; return end
+			if not PluginVersion:match("^[0-9A-Za-z%.%+%-]+$") or #PluginVersion > 32 then LibrarySubmitStatus.Text = "Version may use letters, numbers, dots, plus signs and hyphens."; return end
+			if PluginIcon ~= "" and not PluginIcon:match("^https://") then LibrarySubmitStatus.Text = "Icon URL must start with https://"; return end
+			if PluginSource:gsub("%s+", "") == "" then LibrarySubmitStatus.Text = "Paste the complete plugin source first."; return end
+			if #PluginSource > 262144 then LibrarySubmitStatus.Text = "Plugin source exceeds the 256 KB limit."; return end
+			local WrappedSource = WrapSource(PluginSource, PluginName)
+			local Valid, ValidationError = CompilePlugin(PluginSource, WrappedSource)
+			if not Valid then LibrarySubmitStatus.Text = "Source validation failed: " .. tostring(ValidationError); return end
+			LibrarySubmitStatus.Text = "Uploading your submission..."
+			task.spawn(function()
+				local Payload = {Name = PluginName, Description = PluginDescription, Version = PluginVersion, IconUrl = PluginIcon, Source = PluginSource}
+				local StatusCode, ResponseBody = SendLibraryFunctionRequest("POST", "submit", nil, Payload, AccessToken)
+				if not StatusCode then LibrarySubmitStatus.Text = "Submission failed: " .. tostring(ResponseBody); return end
+				local ResponsePayload, PayloadError = GetLibraryPayload(ResponseBody)
+				if StatusCode < 200 or StatusCode >= 300 or not ResponsePayload or ResponsePayload.Success ~= true then
+					LibrarySubmitStatus.Text = PayloadError or ("Submission failed (HTTP " .. tostring(StatusCode) .. ").")
+					return
+				end
+				local SubmissionRecord = type(ResponsePayload.Submission) == "table" and ResponsePayload.Submission or {}
+				local SubmissionId = tostring(SubmissionRecord.SubmissionId or "Unavailable")
+				LibrarySubmitStatus.Text = "Submitted for review. Submission ID: " .. SubmissionId
+				LibraryPluginNameBox.Text = ""
+				LibraryPluginDescriptionBox.Text = ""
+				LibraryPluginVersionBox.Text = "1.0.0"
+				LibraryPluginIconBox.Text = ""
+				LibraryPluginSourceBox.Text = ""
+				LibraryStatus.Text = "Submission ID: " .. SubmissionId .. " · pending review."
+				ShowPage("Library")
+			end)
+		end)
+		LibraryInstallButton.Activated:Connect(function()
+			if type(SelectedLibraryPlugin) ~= "table" or type(SelectedLibrarySource) ~= "string" or SelectedLibrarySource == "" then
+				LibraryStatus.Text = "No reviewed plugin source is loaded."
+				ShowPage("Library")
+				return
+			end
+			local PluginName = tostring(SelectedLibraryPlugin.Name or "CommunityPlugin")
+			local WrappedSource = WrapSource(SelectedLibrarySource, PluginName)
+			local Valid, ValidationError = CompilePlugin(SelectedLibrarySource, WrappedSource)
+			if not Valid then
+				LibraryPreviewInfo.Text = "Install blocked: " .. tostring(ValidationError)
+				return
+			end
+			local SaveSuccess, FilePath, SourcePath = SavePlugin(SelectedLibrarySource, WrappedSource, PluginName)
+			if not SaveSuccess then LibraryPreviewInfo.Text = "Install failed: " .. tostring(FilePath); return end
+			LibraryStatus.Text = "Installed " .. PluginName .. ". Saved to " .. tostring(FilePath) .. ". Restart Dex to load it."
+			SelectedLibraryPlugin = nil
+			SelectedLibrarySource = nil
+			RefreshPluginList()
+			ShowPage("Library")
+			if SettingsWindow and type(SettingsWindow.ReloadPrompt) == "function" then
+				SettingsWindow.ReloadPrompt("Plugin Installed", PluginName .. " was saved locally. Restart Dex now to load it?", "Restart Now", "Later")
+			end
+		end)
+
+		LoadLibraryConfig()
+		UpdateLibraryAccountStatus()
+		LibraryPasswordBox.ClearTextOnFocus = false
+
 		DeleteBtn.Activated:Connect(function()
 			local PluginPath = PendingDeletePath
 			if not PluginPath then ConfirmFrame.Visible = false; return end
@@ -23822,7 +25638,7 @@ A community plugin is executable Lua code. Review its source and only install pl
 		end)
 
 		CancelEditButton.Activated:Connect(function() ShowPage("Manage") end)
-		MakeButton(AddPage, "Add Plugin", UDim2.new(0, 8, 0, 80), UDim2.new(0.333, -12, 0, 30), function()
+		MakeButton(AddPage, "Add Plugin", UDim2.new(0, 8, 0, 80), UDim2.new(0.25, -10, 0, 30), function()
 			local Url = CleanGitUrl(PluginUrlBox.Text)
 			if not Url then StatusLabel.Text = "Paste a valid GitHub raw URL or /blob/ URL ending in .lua or .luau."; return end
 			local PluginName = GetPluginName(Url)
@@ -23842,22 +25658,36 @@ A community plugin is executable Lua code. Review its source and only install pl
 				PluginChanged("Installed " .. PluginName .. " · " .. FilePath, PluginName)
 			end)
 		end)
-		MakeButton(AddPage, "Manage", UDim2.new(0.333, 2, 0, 80), UDim2.new(0.333, -12, 0, 30), function()
+		MakeButton(AddPage, "Manage", UDim2.new(0.25, 2, 0, 80), UDim2.new(0.25, -10, 0, 30), function()
 			RefreshPluginList()
 			ShowPage("Manage")
 		end)
-		MakeButton(AddPage, "Tutorial", UDim2.new(0.666, -4, 0, 80), UDim2.new(0.333, -12, 0, 30), function()
+		MakeButton(AddPage, "Tutorial", UDim2.new(0.5, -4, 0, 80), UDim2.new(0.25, -10, 0, 30), function()
 			ShowPage("Tutorial")
+		end)
+		MakeButton(AddPage, "Library", UDim2.new(0.75, -10, 0, 80), UDim2.new(0.25, -6, 0, 30), function()
+			ShowPage("Library")
+			LibraryRefreshList()
 		end)
 		MakeButton(ManagePage, "Refresh", UDim2.new(1, -94, 0, 34), UDim2.fromOffset(84, 18), function() RefreshPluginList() end).TextSize = 11
 		ShowPage("Add")
 		RefreshPluginList()
 
 		if Main.RegisterPluginWindow then Main.RegisterPluginWindow(Window) end
-		Main.CreateApp({Name = "Plugins", Icon = "rbxassetid://77864449231390", Window = Window})
-		Main.PluginManager = {Window = Window, UrlBox = PluginUrlBox, Status = StatusLabel, Refresh = RefreshPluginList, ManagePage = ManagePage, TutorialPage = TutorialPage, TutorialText = TutorialText, Editor = SourceEditor}
+		Main.CreateApp({Name = "Plugins", Icon = "rbxassetid://87719841135531", Window = Window, OnClick = function(IsOpen)
+			if not IsOpen then return end
+			local MainFrame = Window.GuiElems and Window.GuiElems.Main
+			if MainFrame then
+				local CurrentPosition = MainFrame.Position
+				MainFrame.Position = UDim2.new(CurrentPosition.X.Scale, CurrentPosition.X.Offset, CurrentPosition.Y.Scale, math.max(42, CurrentPosition.Y.Offset - 22))
+			end
+			ShowPluginWarning()
+		end})
+		Main.PluginManager = {Window = Window, UrlBox = PluginUrlBox, Status = StatusLabel, Refresh = RefreshPluginList, ManagePage = ManagePage, TutorialPage = TutorialPage, TutorialText = TutorialText, LibraryPage = LibraryPage, LibraryAccountPage = LibraryAccountPage, LibrarySubmitPage = LibrarySubmitPage, LibraryPreviewPage = LibraryPreviewPage, RefreshLibrary = LibraryRefreshList, Editor = SourceEditor}
 		return Main.PluginManager
 	end
+
+
 
 	Main.GetInitDeps = function(PluginPath)
 		local PluginIdentity = tostring(PluginPath or ""):lower():gsub("%W", "")
@@ -23935,7 +25765,7 @@ A community plugin is executable Lua code. Review its source and only install pl
 
 				-- Check if local copy exists with matching hashs
 				local hashfunc = (Syn and Syn.crypt.hash) or function() return "" end
-				local filePath = "dex/ModuleCache/"..name..".lua"
+				local filePath = "VD/ModuleCache/"..name..".lua"
 				local s,moduleStr = pcall(env.readfile,filePath)
 
 				if s and hashfunc(moduleStr) == hashs[name] then
@@ -24162,32 +25992,57 @@ A community plugin is executable Lua code. Review its source and only install pl
 		env.getnilinstances = getnilinstances or get_nil_instances
 		env.getloadedmodules = getloadedmodules
 		
-		env.isViableDecompileScript = function(obj)
-			if typeof(obj) ~= "Instance" then
-				return false
-			end
-			local ScriptObject = obj :: any
+		local function IsValmClientScriptCandidate(Object)
+			if typeof(Object) ~= "Instance" then return false end
+			local ScriptObject = Object :: any
+			local ClassSuccess, ClassName = pcall(function()
+				if not ScriptObject:IsA("LuaSourceContainer") then return nil end
+				if ScriptObject:IsA("ModuleScript") then return "ModuleScript" end
+				if ScriptObject:IsA("LocalScript") then return "LocalScript" end
+				if ScriptObject:IsA("Script") then return "Script" end
+				return nil
+			end)
+			if not ClassSuccess or not ClassName then return false end
 			local ReconstructionSuccess, IsReconstructed = pcall(function()
-				return obj:IsA("LuaSourceContainer")
-					and (obj:GetAttribute("ValmReconstructed") == true or obj:GetAttribute("ValmReferenceOnly") == true)
+				return (Object:GetAttribute("ValmReconstructed") == true or Object:GetAttribute("ValmReferenceOnly") == true)
 					and type(ScriptObject.Source) == "string"
 					and ScriptObject.Source:match("%S") ~= nil
 			end)
-			if ReconstructionSuccess and IsReconstructed then
-				return true
+			if ReconstructionSuccess and IsReconstructed then return true end
+			local Current = Object
+			for _ = 1, 128 do
+				local ParentSuccess, Parent = pcall(function() return Current.Parent end)
+				if not ParentSuccess or not Parent then break end
+				if Parent == game and (Current.Name == "ServerScriptService" or Current.Name == "ServerStorage") then return false end
+				Current = Parent
 			end
-			local ClassSuccess, IsViable = pcall(function()
-				if obj:IsA("ModuleScript") then
-					return true
-				elseif obj:IsA("LocalScript") and (obj.RunContext == Enum.RunContext.Client or obj.RunContext == Enum.RunContext.Legacy) then
-					return true
-				elseif obj:IsA("Script") then
-					return obj.RunContext == Enum.RunContext.Client
-				end
-				return false
-			end)
-			return ClassSuccess and IsViable == true
+			if ClassName == "ModuleScript" or ClassName == "LocalScript" then return true end
+			local RunContext = GetRuntimeRunContext(ScriptObject)
+			return RunContext == Enum.RunContext.Client
 		end
+		env.isViableDecompileScript = IsValmClientScriptCandidate
+		env.ValmCanDecompileClientScript = IsValmClientScriptCandidate
+		env.ValmDecompilerGetScriptDiagnostics = function(Object)
+			local PathSuccess, ScriptPath = pcall(function() return Object:GetFullName() end)
+			local ClassSuccess, ClassName = pcall(function() return Object.ClassName end)
+			local EligibleSuccess, Eligible = pcall(IsValmClientScriptCandidate, Object)
+			local SharedEnv = _G
+			if type(getgenv) == "function" then
+				local SharedSuccess, SharedResult = pcall(getgenv)
+				if SharedSuccess and type(SharedResult) == "table" then SharedEnv = SharedResult end
+			end
+			local ActiveApi = VApi or (type(SharedEnv.ValmDecompiler) == "table" and SharedEnv.ValmDecompiler or nil)
+			return {
+				Target = PathSuccess and ScriptPath or tostring(Object),
+				ClassName = ClassSuccess and ClassName or "Unknown",
+				Eligible = EligibleSuccess and Eligible == true,
+				LastSuccessfulDecompiler = SharedEnv.ValmDecompilerLastSuccessfulDecompiler,
+				NativeError = ActiveApi and ActiveApi.LastError or SharedEnv.ValmDecompilerLastNativeError,
+				Bytecode = ActiveApi and ActiveApi.LastBytecodeDiagnostics or SharedEnv.ValmDecompilerLastBytecodeDiagnostics
+			}
+		end
+		Env.ValmCanDecompileClientScript = IsValmClientScriptCandidate
+		Env.ValmDecompilerGetScriptDiagnostics = env.ValmDecompilerGetScriptDiagnostics
 		env.request = (Syn and Syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request or GetGlobal("request")
 		
 		env.nativeDecompile = DecompileN
@@ -24208,6 +26063,11 @@ A community plugin is executable Lua code. Review its source and only install pl
 		local function IsDecompSrc(Output)
 			if type(Output) ~= "string" or Output:match("^%s*$") then return false end
 			local TrimmedOutput = Output:gsub("^%s+", "")
+			local ApproximateHeader = "--[[ Valm Decompiler: best-effort"
+			if TrimmedOutput:sub(1, #ApproximateHeader) == ApproximateHeader then
+				local BodyStart = TrimmedOutput:find("\n\n", 1, true)
+				return BodyStart ~= nil and TrimmedOutput:sub(BodyStart + 2):match("%S") ~= nil
+			end
 			local Header = string.lower(TrimmedOutput:sub(1, 1024))
 			if Header:sub(1, 1) == "{" then
 				local HttpService = game:GetService("HttpService")
@@ -24742,6 +26602,7 @@ A community plugin is executable Lua code. Review its source and only install pl
 			return VDecomp(ScriptObject)
 		end
 		env.ValmDecompilerV = V
+		SetStatus("V", V)
 		local DecompFns = {
 			["Valm Decompiler"] = V,
 			ByteFall = ByteFallDecompile,
@@ -24804,7 +26665,9 @@ ____   ____      .__
 		local function DecompileScriptInternal(ScriptObject)
 			local DecompStart = tick()
 			pcall(SetStatus, "LastSuccessfulDecompiler", nil)
+			pcall(SetStatus, "LastNativeError", nil)
 			env.ValmDecompilerLastSuccessfulDecompiler = nil
+			env.ValmDecompilerLastNativeError = nil
 			if not ScriptObject or typeof(ScriptObject) ~= "Instance" or not ScriptObject:IsA("LuaSourceContainer") then
 				return nil, "Select a script instance first"
 			end
@@ -24835,12 +26698,10 @@ ____   ____      .__
 				pcall(SetStatus, "LastSuccessfulDecompiler", "Instance.Source")
 				return DirectSource, nil, "Instance.Source"
 			end
-			if type(env.isViableDecompileScript) ~= "function" then
-				return nil, "The executor does not expose a client-visibility check for scripts"
-			end
-			local Viable, IsViable = pcall(env.isViableDecompileScript, ScriptObject)
-			if not Viable or not IsViable then
-				return nil, "This script does not replicate to the client; server-only source and bytecode are unavailable here"
+			local EligibilitySuccess, IsEligible = pcall(IsValmClientScriptCandidate, ScriptObject)
+			if not EligibilitySuccess or not IsEligible then
+				local PathSuccess, ScriptPath = pcall(function() return ScriptObject:GetFullName() end)
+				return nil, "Valm skipped an ineligible script: " .. tostring(PathSuccess and ScriptPath or ScriptObject) .. ". ModuleScripts and client LocalScripts are attempted directly; ServerScriptService, ServerStorage and server-context Scripts remain unavailable."
 			end
 			local DecompilerSettings = type(Settings.Decompiler) == "table" and Settings.Decompiler or {}
 			local DecompilerOrder = GetDecompOrder(DecompilerSettings)
@@ -24861,8 +26722,10 @@ ____   ____      .__
 							end
 							env.ValmDecompilerLastSuccessfulDecompiler = DecompilerName
 							pcall(SetStatus, "LastSuccessfulDecompiler", DecompilerName)
-							env.ValmDecompilerLastNativeError = nil
-							pcall(SetStatus, "LastNativeError", nil)
+							if DecompilerName == "Valm Decompiler" then
+								env.ValmDecompilerLastNativeError = nil
+								pcall(SetStatus, "LastNativeError", nil)
+							end
 							return Output, nil, DecompilerName
 						end
 						local Failure = CallSuccess and (Detail or (type(Output) == "string" and Output or "returned invalid source")) or Output
@@ -24918,6 +26781,31 @@ ____   ____      .__
 		Fallback = ByteFallDecompile
 		env.decompile = DecompileScript
         env.reconstructionDecompile = DecompileScript
+		SetStatus("DexDecompile", DecompileScript)
+		SetStatus("GetProviderOrder", function()
+			local DecompilerSettings = type(Settings.Decompiler) == "table" and Settings.Decompiler or {}
+			local Order = GetDecompOrder(DecompilerSettings)
+			return table.concat(Order, " -> ")
+		end)
+		SetStatus("GetProviderSettings", function()
+			local DecompilerSettings = type(Settings.Decompiler) == "table" and Settings.Decompiler or {}
+			local Order = GetDecompOrder(DecompilerSettings)
+			local Fallbacks = {}
+			for Index = 2, #Order do
+				Fallbacks[#Fallbacks + 1] = Order[Index]
+			end
+			return {Primary = Order[1], Fallbacks = Fallbacks}
+		end)
+		SetStatus("GetBytecodeDiagnostics", function()
+			local Diagnostics = env.ValmDecompiler and env.ValmDecompiler.LastBytecodeDiagnostics
+			if type(Diagnostics) == "table" then return Diagnostics end
+			local SharedEnv = _G
+			if type(getgenv) == "function" then
+				local SharedSuccess, SharedResult = pcall(getgenv)
+				if SharedSuccess and type(SharedResult) == "table" then SharedEnv = SharedResult end
+			end
+			return SharedEnv.ValmDecompilerLastBytecodeDiagnostics
+		end)
 		env.isdecompile = function()
 			for _, DecompFn in pairs(DecompFns) do
 				if type(DecompFn) == "function" then return true end
@@ -25523,7 +27411,7 @@ ____   ____      .__
 		local api,rawAPI
 		if Main.Elevated then
 			if Main.LocalDepsUpToDate() then
-				local localAPI = Lib.ReadFile("dex/rbx_api.dat")
+				local localAPI = Lib.ReadFile("VD/rbx_api.dat")
 				if localAPI then 
 					rawAPI = localAPI
 				else
@@ -25684,7 +27572,7 @@ ____   ____      .__
 		local rawXML
 		if Main.Elevated then
 			if Main.LocalDepsUpToDate() then
-				local localRMD = Lib.ReadFile("dex/rbx_rmd.dat")
+				local localRMD = Lib.ReadFile("VD/rbx_rmd.dat")
 				if localRMD then 
 					rawXML = localRMD
 				else
@@ -26177,7 +28065,7 @@ ____   ____      .__
 		Nickname = Nickname:gsub("^%s+", ""):gsub("%s+$", "")
 
 		if Nickname == "" and type(env.readfile) == "function" then
-			local ReadSuccess, StoredName = pcall(env.readfile, "dex/DexHelperName.txt")
+			local ReadSuccess, StoredName = pcall(env.readfile, "VD/DexHelperName.txt")
 			if ReadSuccess and type(StoredName) == "string" then
 				Nickname = StoredName:gsub("^%s+", ""):gsub("%s+$", "")
 			end
@@ -26199,7 +28087,7 @@ ____   ____      .__
 			Settings.DexHelperIntroCompleted = Helper.Introduced
 			Main.DexHelperName = Nickname
 			if type(env.writefile) == "function" then
-				pcall(env.writefile, "dex/DexHelperName.txt", Nickname)
+				pcall(env.writefile, "VD/DexHelperName.txt", Nickname)
 				if type(Main.ExportSettings) == "function" then
 					local ExportSuccess, ExportedSettings = pcall(Main.ExportSettings)
 					if ExportSuccess and type(ExportedSettings) == "string" then
@@ -26868,8 +28756,11 @@ ____   ____      .__
 		local function IsServerObject(Object)
 			if typeof(Object) ~= "Instance" then return false end
 			if IsValmReconstructionObject(Object) then return false end
-			local ScriptSuccess, IsServerScript = pcall(function() return Object:IsA("Script") end)
-			if ScriptSuccess and IsServerScript then return true end
+			local ScriptSuccess, IsServerScript, ScriptRunContext = pcall(function()
+				local IsScriptClass = Object:IsA("Script")
+				return IsScriptClass, IsScriptClass and GetRuntimeRunContext(Object) or nil
+			end)
+			if ScriptSuccess and IsServerScript and ScriptRunContext ~= Enum.RunContext.Client then return true end
 			local Current = Object
 			while Current and Current ~= game do
 				local ParentSuccess, Parent = pcall(function() return Current.Parent end)
@@ -26892,6 +28783,21 @@ ____   ____      .__
 
 		local function IsCorePackage(Object)
 			if typeof(Object) ~= "Instance" then return false end
+			local IsClientReadableScript = false
+			local ScriptCheckSuccess, ScriptCheckResult = pcall(function()
+				if Object:IsA("ModuleScript") then return true end
+				if Object:IsA("LocalScript") then
+					local RunContext = GetRuntimeRunContext(Object)
+					return RunContext == nil or RunContext == Enum.RunContext.Client or RunContext == Enum.RunContext.Legacy
+				end
+				if Object:IsA("Script") then return GetRuntimeRunContext(Object) == Enum.RunContext.Client end
+				return false
+			end)
+			if ScriptCheckSuccess and ScriptCheckResult and type(env.isViableDecompileScript) == "function" then
+				local ViableSuccess, ViableResult = pcall(env.isViableDecompileScript, Object)
+				IsClientReadableScript = ViableSuccess and ViableResult == true
+			end
+			if IsClientReadableScript then return false end
 			if CorePackagesRoot then
 				local RootSuccess, IsInCorePackages = pcall(function()
 					return Object == CorePackagesRoot or Object:IsDescendantOf(CorePackagesRoot)
@@ -26916,7 +28822,7 @@ ____   ____      .__
 			local SelectedList = Selection and Selection.List
 			for _, Entry in ipairs(SelectedList or {}) do
 				local Object = Entry and Entry.Obj
-				if Object and not IsServerObject(Object) and not IsCorePackage(Object) and (Object:IsA("LocalScript") or Object:IsA("ModuleScript") or (Object:IsA("Script") and type(env.isViableDecompileScript) == "function" and env.isViableDecompileScript(Object))) then
+				if Object and not IsServerObject(Object) and not IsCorePackage(Object) and (Object:IsA("LocalScript") or Object:IsA("ModuleScript") or (Object:IsA("Script") and type(env.isViableDecompileScript) == "function" and select(2, pcall(env.isViableDecompileScript, Object)) == true)) then
 					return Object
 				end
 			end
@@ -26975,7 +28881,7 @@ ____   ____      .__
 			end
 			local PartialMatch
 			for _, Object in ipairs(Descendants) do
-				if not IsServerObject(Object) and not IsCorePackage(Object) and (Object:IsA("LocalScript") or Object:IsA("ModuleScript") or (Object:IsA("Script") and type(env.isViableDecompileScript) == "function" and env.isViableDecompileScript(Object))) then
+				if not IsServerObject(Object) and not IsCorePackage(Object) and (Object:IsA("LocalScript") or Object:IsA("ModuleScript") or (Object:IsA("Script") and type(env.isViableDecompileScript) == "function" and select(2, pcall(env.isViableDecompileScript, Object)) == true)) then
 					local ObjectKey = string.lower(Object.Name):gsub("[%s_%-%.]", "")
 					if ObjectKey == SearchKey then
 						return Object
@@ -26997,7 +28903,7 @@ ____   ____      .__
 			local TotalCount = 0
 			local ScriptNames = {}
 			for _, Object in ipairs(Descendants) do
-				if not IsServerObject(Object) and not IsCorePackage(Object) and (Object:IsA("LocalScript") or Object:IsA("ModuleScript") or (Object:IsA("Script") and type(env.isViableDecompileScript) == "function" and env.isViableDecompileScript(Object))) then
+				if not IsServerObject(Object) and not IsCorePackage(Object) and (Object:IsA("LocalScript") or Object:IsA("ModuleScript") or (Object:IsA("Script") and type(env.isViableDecompileScript) == "function" and select(2, pcall(env.isViableDecompileScript, Object)) == true)) then
 					TotalCount = TotalCount + 1
 					if #ScriptNames < 7 then
 						table.insert(ScriptNames, Object.Name .. " (" .. Object.ClassName .. ")")
@@ -28838,7 +30744,7 @@ ____   ____      .__
 				local function AddScript(InstanceObject, SourceKind)
 					if typeof(InstanceObject) ~= "Instance" or SeenScripts[InstanceObject] or IsServerObject(InstanceObject) or IsCorePackage(InstanceObject) then return end
 					local ClassSuccess, IsScript = pcall(function()
-						return InstanceObject:IsA("LocalScript") or InstanceObject:IsA("ModuleScript") or (InstanceObject:IsA("Script") and type(env.isViableDecompileScript) == "function" and env.isViableDecompileScript(InstanceObject))
+						return InstanceObject:IsA("LocalScript") or InstanceObject:IsA("ModuleScript") or (InstanceObject:IsA("Script") and type(env.isViableDecompileScript) == "function" and select(2, pcall(env.isViableDecompileScript, InstanceObject)) == true)
 					end)
 					if not ClassSuccess or not IsScript then return end
 					SeenScripts[InstanceObject] = true
@@ -30680,7 +32586,7 @@ ____   ____      .__
 			elseif ContainsAny(LowerQuery, {"3d viewer", "model viewer", "preview model", "view model"}) then
 				return "The 3D Viewer provides a separate preview for supported models. Open it from the Dex app menu and use the model selection controls to inspect the preview."
 			elseif ContainsAny(LowerQuery, {"plugin", "plugins", "make a plugin", "create a plugin", "add plugin"}) then
-				return "Dex loads local plugin modules from the dex/plugins folder during startup. A plugin module needs the expected initialization functions and plugin metadata. I can help you plan or review a plugin, but adding a file normally requires writing it into that folder and restarting Dex."
+				return "Dex loads local plugin modules from the VD/plugins folder during startup. A plugin module needs the expected initialization functions and plugin metadata. I can help you plan or review a plugin, but adding a file normally requires writing it into that folder and restarting Dex."
 			elseif ContainsAny(LowerQuery, {"how do i save", "how to save", "save my script", "export my code", "where does notepad save"}) then
 				return "Use Notepad's Save or Save As action to write the currently displayed source. Choose a filename and folder you can access, then check the save status before closing the editor."
 			elseif ContainsAny(LowerQuery, {"how do i copy", "how to copy code", "copy script to clipboard", "copy source code"}) then
@@ -33593,12 +35499,217 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 		end
 		ProblemsBtn = MakeButton(NotepadToolbar, "Problems 0", UDim2.new(0, 310, 0, 4), UDim2.new(0, 88, 0, 24), ToggleProblems)
 		ProblemsClose.Activated:Connect(ToggleProblems)
+		local RefreshAutocomplete
+		local ApplyAutocomplete
 		local OldProcessChange = NotepadEditor.ProcessTextChange
 		NotepadEditor.ProcessTextChange = function(Editor, ...)
 			OldProcessChange(Editor, ...)
-			if Editor == NotepadEditor then CheckNotepad() end
+			if Editor == NotepadEditor then
+				CheckNotepad()
+				task.defer(function()
+					if RefreshAutocomplete then RefreshAutocomplete() end
+				end)
+			end
 		end
-		MakeButton(NotepadToolbar, "New", UDim2.new(0,5,0,4), UDim2.new(0,48,0,24), function()
+
+		local CompletionTerms = {
+                "ipairs", "pairs", "next", "pcall", "xpcall", "assert", "error", "warn", "print", "select", "type", "typeof", "tostring", "tonumber", "rawequal", "rawget", "rawset", "setmetatable", "getmetatable", "require", "loadstring", "unpack",
+                "game", "workspace", "script", "shared", "_G", "Enum", "Instance", "Vector2", "Vector3", "CFrame", "Color3", "UDim", "UDim2", "TweenInfo", "BrickColor", "RaycastParams", "OverlapParams",
+                "Players", "RunService", "ReplicatedStorage", "ReplicatedFirst", "ServerStorage", "ServerScriptService", "StarterGui", "StarterPlayer", "Workspace", "Lighting", "TweenService", "UserInputService", "ContextActionService", "HttpService", "CollectionService", "SoundService", "TextChatService", "MarketplaceService", "TeleportService", "Debris", "PathfindingService", "GuiService", "Teams", "InsertService", "PhysicsService",
+                "GetService", "WaitForChild", "FindFirstChild", "FindFirstChildOfClass", "FindFirstChildWhichIsA", "GetChildren", "GetDescendants", "GetFullName", "IsA", "IsDescendantOf", "Clone", "Destroy", "ClearAllChildren", "GetAttribute", "SetAttribute", "GetAttributes", "GetPropertyChangedSignal", "GetDebugId", "GetPivot", "PivotTo", "GetBoundingBox", "FindPartOnRay", "Raycast",
+                "Connect", "Once", "Wait", "Disconnect", "Fire", "FireServer", "FireClient", "FireAllClients", "InvokeServer", "InvokeClient", "OnClientEvent", "OnServerEvent", "OnClientInvoke", "OnServerInvoke",
+                "Heartbeat", "RenderStepped", "Stepped", "PreRender", "PostSimulation", "InputBegan", "InputChanged", "InputEnded", "MouseButton1Click", "Activated", "Touched", "Changed", "AncestryChanged", "ChildAdded", "ChildRemoved", "DescendantAdded", "DescendantRemoving",
+                "task", "task.wait", "task.spawn", "task.defer", "task.delay", "task.cancel", "coroutine", "coroutine.wrap", "coroutine.create", "coroutine.resume", "math", "math.clamp", "math.floor", "math.ceil", "math.round", "math.abs", "math.max", "math.min", "math.random", "math.rad", "math.deg", "math.sqrt", "math.huge", "string", "string.format", "string.find", "string.match", "string.gsub", "string.sub", "string.split", "string.lower", "string.upper", "table", "table.insert", "table.remove", "table.find", "table.sort", "table.concat", "table.clone", "table.clear", "table.pack", "table.unpack", "utf8", "buffer"
+            }
+
+            local CompletionEntries = {}
+            local CompletionSeen = {}
+            for _, Term in ipairs(CompletionTerms) do
+                if not CompletionSeen[Term] then
+                    CompletionSeen[Term] = true
+                    CompletionEntries[#CompletionEntries + 1] = {Insert = Term, Display = Term}
+                end
+            end
+
+            local NotepadAutocomplete = Instance.new("Frame")
+            NotepadAutocomplete.Name = "LuauAutocomplete"
+            NotepadAutocomplete.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+            NotepadAutocomplete.BorderSizePixel = 0
+            NotepadAutocomplete.ClipsDescendants = true
+            NotepadAutocomplete.Visible = false
+            NotepadAutocomplete.Size = UDim2.fromOffset(230, 8)
+            NotepadAutocomplete.ZIndex = 90
+            NotepadAutocomplete.Parent = NotepadContent
+
+            local AutocompleteItems = {}
+            local AutocompletePrefix = ""
+            local AutocompleteIndex = 1
+            local AutocompleteRows = {}
+
+            local function HideAutocomplete()
+                NotepadAutocomplete.Visible = false
+                table.clear(AutocompleteItems)
+                AutocompletePrefix = ""
+            end
+
+            local function RenderAutocomplete()
+                for _, Child in ipairs(NotepadAutocomplete:GetChildren()) do
+                    if Child:IsA("TextButton") then Child:Destroy() end
+                end
+                table.clear(AutocompleteRows)
+                local VisibleCount = math.min(#AutocompleteItems, 8)
+                NotepadAutocomplete.Size = UDim2.fromOffset(230, math.max(8, VisibleCount * 22 + 6))
+                for Index = 1, VisibleCount do
+                    local Item = AutocompleteItems[Index]
+                    local Row = Instance.new("TextButton")
+                    Row.Name = "Suggestion_" .. tostring(Index)
+                    Row.Position = UDim2.fromOffset(3, (Index - 1) * 22 + 3)
+                    Row.Size = UDim2.new(1, -6, 0, 20)
+                    Row.BackgroundColor3 = Index == AutocompleteIndex and Color3.fromRGB(48, 48, 48) or Color3.fromRGB(22, 22, 22)
+                    Row.BorderSizePixel = 0
+                    Row.AutoButtonColor = false
+                    Row.Font = Enum.Font.Code
+                    Row.Text = Item.Display
+                    Row.TextColor3 = Color3.fromRGB(235, 235, 235)
+                    Row.TextSize = 12
+                    Row.TextXAlignment = Enum.TextXAlignment.Left
+                    Row.TextTruncate = Enum.TextTruncate.AtEnd
+                    Row.ZIndex = 91
+                    Row.Parent = NotepadAutocomplete
+                    Row.Activated:Connect(function()
+                        if ApplyAutocomplete then ApplyAutocomplete(Index) end
+                    end)
+                    AutocompleteRows[#AutocompleteRows + 1] = Row
+                end
+            end
+
+            RefreshAutocomplete = function()
+                local EditBox = NotepadEditor.GuiElems and NotepadEditor.GuiElems.EditBox
+                if not EditBox or not EditBox:IsFocused() or not NotepadEditor.Frame or not NotepadEditor.Frame.Parent then
+                    HideAutocomplete()
+                    return
+                end
+                local CursorY = math.max(0, tonumber(NotepadEditor.CursorY) or 0)
+                local CursorX = math.max(0, tonumber(NotepadEditor.CursorX) or 0)
+                local CurrentLine = NotepadEditor.Lines[CursorY + 1] or ""
+                local BeforeCursor = CurrentLine:sub(1, CursorX)
+                if BeforeCursor:match("^%s*%-%-") then
+                    HideAutocomplete()
+                    return
+                end
+                local QuoteMode = nil
+                local Escaped = false
+                local InComment = false
+                local Position = 1
+                while Position <= #BeforeCursor do
+                    local Character = BeforeCursor:sub(Position, Position)
+                    local NextCharacter = BeforeCursor:sub(Position + 1, Position + 1)
+                    if QuoteMode then
+                        if Escaped then
+                            Escaped = false
+                        elseif Character == "\\" then
+                            Escaped = true
+                        elseif Character == QuoteMode then
+                            QuoteMode = nil
+                        end
+                    elseif Character == "\"" or Character == "'" then
+                        QuoteMode = Character
+                    elseif Character == "-" and NextCharacter == "-" then
+                        InComment = true
+                        break
+                    end
+                    Position = Position + 1
+                end
+                if QuoteMode or InComment then
+                    HideAutocomplete()
+                    return
+                end
+                local Prefix = BeforeCursor:match("([%a_][%w_]*)$")
+                if not Prefix or #Prefix < 2 then
+                    HideAutocomplete()
+                    return
+                end
+                local LowerPrefix = string.lower(Prefix)
+                local Matches = {}
+                for _, Entry in ipairs(CompletionEntries) do
+                    if string.lower(Entry.Insert):sub(1, #LowerPrefix) == LowerPrefix and Entry.Insert ~= Prefix then
+                        Matches[#Matches + 1] = Entry
+                        if #Matches >= 8 then break end
+                    end
+                end
+                if #Matches == 0 then
+                    HideAutocomplete()
+                    return
+                end
+                AutocompleteItems = Matches
+                AutocompletePrefix = Prefix
+                AutocompleteIndex = math.clamp(AutocompleteIndex, 1, #AutocompleteItems)
+                local Cursor = NotepadEditor.GuiElems and NotepadEditor.GuiElems.Cursor
+                if not Cursor then
+                    HideAutocomplete()
+                    return
+                end
+                local CursorPosition = Cursor.AbsolutePosition - NotepadContent.AbsolutePosition
+                local CursorHeight = math.max(18, NotepadEditor.FontSize or 16)
+                local X = math.clamp(CursorPosition.X, 4, math.max(4, NotepadContent.AbsoluteSize.X - 234))
+                local Y = CursorPosition.Y + CursorHeight + 2
+                if Y + #Matches * 22 + 6 > NotepadContent.AbsoluteSize.Y - 24 then
+                    Y = math.max(34, CursorPosition.Y - #Matches * 22 - 8)
+                end
+                NotepadAutocomplete.Position = UDim2.fromOffset(X, Y)
+                NotepadAutocomplete.Visible = true
+                RenderAutocomplete()
+            end
+
+            ApplyAutocomplete = function(Index)
+                local Item = AutocompleteItems[Index or AutocompleteIndex]
+                if not Item then return end
+                local CursorY = math.max(0, tonumber(NotepadEditor.CursorY) or 0)
+                local CursorX = math.max(0, tonumber(NotepadEditor.CursorX) or 0)
+                local StartX = math.max(0, CursorX - #AutocompletePrefix)
+                if StartX < CursorX then
+                    NotepadEditor:DeleteRange({{StartX, CursorY}, {CursorX, CursorY}}, true, true)
+                    NotepadEditor:ResetSelection(true)
+                end
+                NotepadEditor:AppendText(Item.Insert)
+                HideAutocomplete()
+                NotepadEditor.GuiElems.EditBox:CaptureFocus()
+                NotepadEditor:Refresh()
+            end
+
+            local OriginalAppendText = NotepadEditor.AppendText
+            NotepadEditor.AppendText = function(Editor, Text)
+                local Result = OriginalAppendText(Editor, Text)
+                if Editor == NotepadEditor then
+                    task.defer(RefreshAutocomplete)
+                end
+                return Result
+            end
+
+            NotepadEditor.GuiElems.EditBox.Focused:Connect(function()
+                task.defer(RefreshAutocomplete)
+            end)
+
+            service.UserInputService.InputBegan:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+                local EditBox = NotepadEditor.GuiElems and NotepadEditor.GuiElems.EditBox
+                if not EditBox or not EditBox:IsFocused() then return end
+                if Input.KeyCode == Enum.KeyCode.Tab and NotepadAutocomplete.Visible and #AutocompleteItems > 0 then
+                    ApplyAutocomplete(AutocompleteIndex)
+                elseif Input.KeyCode == Enum.KeyCode.Escape and NotepadAutocomplete.Visible then
+                    HideAutocomplete()
+                elseif Input.KeyCode == Enum.KeyCode.Down and NotepadAutocomplete.Visible then
+                    AutocompleteIndex = AutocompleteIndex % #AutocompleteItems + 1
+                    RenderAutocomplete()
+                elseif Input.KeyCode == Enum.KeyCode.Up and NotepadAutocomplete.Visible then
+                    AutocompleteIndex = (AutocompleteIndex - 2) % #AutocompleteItems + 1
+                    RenderAutocomplete()
+                else
+                    task.defer(RefreshAutocomplete)
+                end
+            end)
+
+            MakeButton(NotepadToolbar, "New", UDim2.new(0,5,0,4), UDim2.new(0,48,0,24), function()
 			NotepadEditor:SetText("")
 			DocName = "Untitled.lua"
 			UpdateNotepad("New document")
@@ -33666,6 +35777,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 			return true
 		end
 		NotepadApp.GetCurrentScript = function() return nil end
+		NotepadApp.GetAutocompleteVisible = function() return NotepadAutocomplete.Visible end
 		Apps.Notepad = NotepadApp
 		Main.Notepad = NotepadApp
 		UpdateNotepad("Ready")
@@ -34339,7 +36451,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 		Main.CreatePowerTools()
 		local BytecodeOk, BytecodeErr = pcall(function()
             local ScannerGui = Instance.new("ScreenGui")
-            ScannerGui.Name = "ValmDexWorkspaceReplicatedStorageScanner"
+            ScannerGui.Name = "ValmDexScriptReconstructor"
             ScannerGui.ResetOnSpawn = false
             ScannerGui.IgnoreGuiInset = true
             ScannerGui.DisplayOrder = Main.DisplayOrders and Main.DisplayOrders.Menu or 999
@@ -34395,33 +36507,80 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             CloseButton.TextSize = 18
             CloseButton.Parent = TitleBar
 
-            local Description = Instance.new("TextLabel")
-            Description.Name = "Description"
-            Description.BackgroundTransparency = 1
-            Description.Position = UDim2.fromOffset(12, 31)
-            Description.Size = UDim2.new(1, -24, 0, 25)
-            Description.Font = Enum.Font.Gotham
-            Description.Text = "RS + Workspace · scripts + remotes · 0 = all discovered"
-            Description.TextColor3 = MutedColor
-            Description.TextSize = 11
-            Description.TextWrapped = true
-            Description.TextXAlignment = Enum.TextXAlignment.Left
-            Description.TextYAlignment = Enum.TextYAlignment.Top
-            Description.Parent = Panel
-
             local InviteButton = Instance.new("TextButton")
             InviteButton.Name = "InviteLink"
             InviteButton.BackgroundTransparency = 1
             InviteButton.BorderSizePixel = 0
-            InviteButton.Position = UDim2.fromOffset(12, 57)
-            InviteButton.Size = UDim2.new(1, -24, 0, 14)
+            InviteButton.Position = UDim2.fromOffset(218, 56)
+            InviteButton.Size = UDim2.fromOffset(160, 17)
             InviteButton.Font = Enum.Font.Gotham
-            InviteButton.Text = "https://discord.gg/4ZdKEk8HsZ"
+            InviteButton.Text = "discord.gg/4ZdKEk8HsZ"
             InviteButton.TextColor3 = Theme.Link or Color3.fromRGB(190, 190, 190)
             InviteButton.TextSize = 10
             InviteButton.TextXAlignment = Enum.TextXAlignment.Left
             InviteButton.AutoButtonColor = false
             InviteButton.Parent = Panel
+
+            local ScanButton
+            local SelectScriptsButton
+            local ScriptObjects = {}
+            local SelectedScriptMap = {}
+            local ScriptPickerEntries = {}
+            local ActiveScriptObjects = {}
+            local ScriptPickerRows = {}
+            local ScriptPickerFilteredEntries = {}
+            local ScriptPickerPage = 1
+            local ScriptPickerPageSize = 32
+            local RefreshScriptPicker
+            local SelectedReconstructionMethod = "Valm DeepDig"
+            local ScanContainerSelection = {
+                AllClientViewable = true
+            }
+            local ScanScriptTypeSelection = {
+                LocalScript = true,
+                ModuleScript = true,
+                Script = true
+            }
+
+            local function CreateMethodButton(Name, ButtonText, Position, Width)
+                local Button = Instance.new("TextButton")
+                Button.Name = Name
+                Button.Position = Position
+                Button.Size = UDim2.fromOffset(Width, 17)
+                Button.BackgroundColor3 = Surface
+                Button.BorderSizePixel = 0
+                Button.AutoButtonColor = true
+                Button.Font = Enum.Font.GothamMedium
+                Button.Text = ButtonText
+                Button.TextColor3 = TextColor
+                Button.TextSize = 9
+                Button.Parent = Panel
+                return Button
+            end
+
+            local DeepDigMethodButton = CreateMethodButton("ValmDeepDigMethod", "VALM DEEPDIG", UDim2.fromOffset(12, 56), 116)
+            local YSSMethodButton = CreateMethodButton("YSSV1Method", "YSS V1", UDim2.fromOffset(134, 56), 78)
+
+            local function UpdateMethodButtons()
+                DeepDigMethodButton.BackgroundColor3 = SelectedReconstructionMethod == "Valm DeepDig" and Accent or Surface
+                YSSMethodButton.BackgroundColor3 = SelectedReconstructionMethod == "YSS V1" and Accent or Surface
+                DeepDigMethodButton.Text = SelectedReconstructionMethod == "Valm DeepDig" and "VALM DEEPDIG  ✓" or "VALM DEEPDIG"
+                YSSMethodButton.Text = SelectedReconstructionMethod == "YSS V1" and "YSS V1  ✓" or "YSS V1"
+            end
+
+            DeepDigMethodButton.Activated:Connect(function()
+                if not ScanButton.Active then return end
+                SelectedReconstructionMethod = "Valm DeepDig"
+                UpdateMethodButtons()
+            end)
+
+            YSSMethodButton.Activated:Connect(function()
+                if not ScanButton.Active then return end
+                SelectedReconstructionMethod = "YSS V1"
+                UpdateMethodButtons()
+            end)
+
+            UpdateMethodButtons()
 
             local EstimateLabel = Instance.new("TextLabel")
             EstimateLabel.Name = "Estimate"
@@ -34467,10 +36626,10 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             ScanLimitInput.TextXAlignment = Enum.TextXAlignment.Center
             ScanLimitInput.Parent = Panel
 
-            local ScanButton = Instance.new("TextButton")
+            ScanButton = Instance.new("TextButton")
             ScanButton.Name = "Scan"
             ScanButton.Position = UDim2.fromOffset(96, 76)
-            ScanButton.Size = UDim2.new(1, -108, 0, 26)
+            ScanButton.Size = UDim2.new(1, -210, 0, 26)
             ScanButton.BackgroundColor3 = Accent
             ScanButton.BorderSizePixel = 0
             ScanButton.AutoButtonColor = true
@@ -34479,6 +36638,20 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             ScanButton.TextColor3 = TextColor
             ScanButton.TextSize = 12
             ScanButton.Parent = Panel
+
+            SelectScriptsButton = Instance.new("TextButton")
+            SelectScriptsButton.Name = "SelectScripts"
+            SelectScriptsButton.Position = UDim2.fromOffset(278, 76)
+            SelectScriptsButton.Size = UDim2.fromOffset(100, 26)
+            SelectScriptsButton.BackgroundColor3 = Surface
+            SelectScriptsButton.BorderSizePixel = 0
+            SelectScriptsButton.AutoButtonColor = true
+            SelectScriptsButton.Font = Enum.Font.GothamMedium
+            SelectScriptsButton.Text = "SCRIPTS"
+            SelectScriptsButton.TextColor3 = TextColor
+            SelectScriptsButton.TextSize = 9
+            SelectScriptsButton.TextTruncate = Enum.TextTruncate.AtEnd
+            SelectScriptsButton.Parent = Panel
 
             local OutputArea = Instance.new("ScrollingFrame")
             OutputArea.Name = "Output"
@@ -34507,6 +36680,158 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             OutputText.TextXAlignment = Enum.TextXAlignment.Left
             OutputText.TextYAlignment = Enum.TextYAlignment.Top
             OutputText.Parent = OutputArea
+
+            local ScriptPickerPanel = Instance.new("Frame")
+            ScriptPickerPanel.Name = "ScriptSelectionPanel"
+            ScriptPickerPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+            ScriptPickerPanel.Position = UDim2.new(0.5, 0, 0.5, 0)
+            ScriptPickerPanel.Size = UDim2.fromOffset(366, 292)
+            ScriptPickerPanel.BackgroundColor3 = Theme.Main1 or Surface
+            ScriptPickerPanel.BorderColor3 = Theme.Outline2 or MutedColor
+            ScriptPickerPanel.BorderSizePixel = 1
+            ScriptPickerPanel.Active = true
+            ScriptPickerPanel.Visible = false
+            ScriptPickerPanel.ZIndex = 40
+            ScriptPickerPanel.Parent = ScannerGui
+
+            local ScriptPickerHeader = Instance.new("TextLabel")
+            ScriptPickerHeader.BackgroundTransparency = 1
+            ScriptPickerHeader.Position = UDim2.fromOffset(10, 7)
+            ScriptPickerHeader.Size = UDim2.new(1, -46, 0, 20)
+            ScriptPickerHeader.Font = Enum.Font.GothamMedium
+            ScriptPickerHeader.Text = "Choose scripts to decompile"
+            ScriptPickerHeader.TextColor3 = TextColor
+            ScriptPickerHeader.TextSize = 12
+            ScriptPickerHeader.TextXAlignment = Enum.TextXAlignment.Left
+            ScriptPickerHeader.ZIndex = 41
+            ScriptPickerHeader.Parent = ScriptPickerPanel
+
+            local ScriptPickerClose = Instance.new("TextButton")
+            ScriptPickerClose.BackgroundTransparency = 1
+            ScriptPickerClose.Position = UDim2.new(1, -31, 0, 4)
+            ScriptPickerClose.Size = UDim2.fromOffset(25, 25)
+            ScriptPickerClose.Font = Enum.Font.Gotham
+            ScriptPickerClose.Text = "×"
+            ScriptPickerClose.TextColor3 = MutedColor
+            ScriptPickerClose.TextSize = 18
+            ScriptPickerClose.ZIndex = 42
+            ScriptPickerClose.Parent = ScriptPickerPanel
+
+            local ScriptPickerSearch = Instance.new("TextBox")
+            ScriptPickerSearch.Name = "SearchScripts"
+            ScriptPickerSearch.Position = UDim2.fromOffset(10, 34)
+            ScriptPickerSearch.Size = UDim2.new(1, -20, 0, 25)
+            ScriptPickerSearch.BackgroundColor3 = Theme.TextBox or Surface
+            ScriptPickerSearch.BorderColor3 = Theme.Outline3 or MutedColor
+            ScriptPickerSearch.BorderSizePixel = 1
+            ScriptPickerSearch.ClearTextOnFocus = false
+            ScriptPickerSearch.Font = Enum.Font.Gotham
+            ScriptPickerSearch.PlaceholderText = "Search by script name, class or path..."
+            ScriptPickerSearch.Text = ""
+            ScriptPickerSearch.TextColor3 = TextColor
+            ScriptPickerSearch.PlaceholderColor3 = MutedColor
+            ScriptPickerSearch.TextSize = 10
+            ScriptPickerSearch.TextXAlignment = Enum.TextXAlignment.Left
+            ScriptPickerSearch.ZIndex = 41
+            ScriptPickerSearch.Parent = ScriptPickerPanel
+
+            local ScriptPickerAll = Instance.new("TextButton")
+            ScriptPickerAll.Position = UDim2.fromOffset(10, 65)
+            ScriptPickerAll.Size = UDim2.fromOffset(78, 22)
+            ScriptPickerAll.BackgroundColor3 = Surface
+            ScriptPickerAll.BorderSizePixel = 0
+            ScriptPickerAll.Font = Enum.Font.GothamMedium
+            ScriptPickerAll.Text = "SELECT ALL"
+            ScriptPickerAll.TextColor3 = TextColor
+            ScriptPickerAll.TextSize = 9
+            ScriptPickerAll.ZIndex = 41
+            ScriptPickerAll.Parent = ScriptPickerPanel
+
+            local ScriptPickerNone = Instance.new("TextButton")
+            ScriptPickerNone.Position = UDim2.fromOffset(94, 65)
+            ScriptPickerNone.Size = UDim2.fromOffset(78, 22)
+            ScriptPickerNone.BackgroundColor3 = Surface
+            ScriptPickerNone.BorderSizePixel = 0
+            ScriptPickerNone.Font = Enum.Font.GothamMedium
+            ScriptPickerNone.Text = "CLEAR ALL"
+            ScriptPickerNone.TextColor3 = TextColor
+            ScriptPickerNone.TextSize = 9
+            ScriptPickerNone.ZIndex = 41
+            ScriptPickerNone.Parent = ScriptPickerPanel
+
+            local ScriptPickerStatus = Instance.new("TextLabel")
+            ScriptPickerStatus.BackgroundTransparency = 1
+            ScriptPickerStatus.Position = UDim2.fromOffset(181, 65)
+            ScriptPickerStatus.Size = UDim2.new(1, -191, 0, 22)
+            ScriptPickerStatus.Font = Enum.Font.Gotham
+            ScriptPickerStatus.Text = "0 selected"
+            ScriptPickerStatus.TextColor3 = MutedColor
+            ScriptPickerStatus.TextSize = 9
+            ScriptPickerStatus.TextXAlignment = Enum.TextXAlignment.Right
+            ScriptPickerStatus.ZIndex = 41
+            ScriptPickerStatus.Parent = ScriptPickerPanel
+
+            local ScriptPickerScroll = Instance.new("ScrollingFrame")
+            ScriptPickerScroll.Name = "ScriptRows"
+            ScriptPickerScroll.Position = UDim2.fromOffset(10, 92)
+            ScriptPickerScroll.Size = UDim2.new(1, -20, 1, -130)
+            ScriptPickerScroll.BackgroundColor3 = Theme.Main2 or Surface
+            ScriptPickerScroll.BorderColor3 = Theme.Outline3 or MutedColor
+            ScriptPickerScroll.BorderSizePixel = 1
+            ScriptPickerScroll.ScrollBarThickness = 4
+            ScriptPickerScroll.ScrollBarImageColor3 = MutedColor
+            ScriptPickerScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+            ScriptPickerScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+            ScriptPickerScroll.ZIndex = 41
+            ScriptPickerScroll.Parent = ScriptPickerPanel
+
+            local ScriptPickerLayout = Instance.new("UIListLayout")
+            ScriptPickerLayout.Padding = UDim.new(0, 2)
+            ScriptPickerLayout.SortOrder = Enum.SortOrder.LayoutOrder
+            ScriptPickerLayout.Parent = ScriptPickerScroll
+
+            ScriptPickerLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                ScriptPickerScroll.CanvasSize = UDim2.new(0, 0, 0, ScriptPickerLayout.AbsoluteContentSize.Y + 4)
+            end)
+
+            local ScriptPickerPrevious = Instance.new("TextButton")
+            ScriptPickerPrevious.Name = "PreviousScriptPage"
+            ScriptPickerPrevious.Position = UDim2.fromOffset(10, 264)
+            ScriptPickerPrevious.Size = UDim2.fromOffset(72, 21)
+            ScriptPickerPrevious.BackgroundColor3 = Surface
+            ScriptPickerPrevious.BorderSizePixel = 0
+            ScriptPickerPrevious.Font = Enum.Font.GothamMedium
+            ScriptPickerPrevious.Text = "PREVIOUS"
+            ScriptPickerPrevious.TextColor3 = TextColor
+            ScriptPickerPrevious.TextSize = 9
+            ScriptPickerPrevious.ZIndex = 42
+            ScriptPickerPrevious.Parent = ScriptPickerPanel
+
+            local ScriptPickerPageLabel = Instance.new("TextLabel")
+            ScriptPickerPageLabel.Name = "ScriptPageStatus"
+            ScriptPickerPageLabel.BackgroundTransparency = 1
+            ScriptPickerPageLabel.Position = UDim2.fromOffset(86, 264)
+            ScriptPickerPageLabel.Size = UDim2.new(1, -172, 0, 21)
+            ScriptPickerPageLabel.Font = Enum.Font.Gotham
+            ScriptPickerPageLabel.Text = "Page 1 / 1"
+            ScriptPickerPageLabel.TextColor3 = MutedColor
+            ScriptPickerPageLabel.TextSize = 9
+            ScriptPickerPageLabel.TextXAlignment = Enum.TextXAlignment.Center
+            ScriptPickerPageLabel.ZIndex = 42
+            ScriptPickerPageLabel.Parent = ScriptPickerPanel
+
+            local ScriptPickerNext = Instance.new("TextButton")
+            ScriptPickerNext.Name = "NextScriptPage"
+            ScriptPickerNext.Position = UDim2.new(1, -82, 0, 264)
+            ScriptPickerNext.Size = UDim2.fromOffset(72, 21)
+            ScriptPickerNext.BackgroundColor3 = Surface
+            ScriptPickerNext.BorderSizePixel = 0
+            ScriptPickerNext.Font = Enum.Font.GothamMedium
+            ScriptPickerNext.Text = "NEXT"
+            ScriptPickerNext.TextColor3 = TextColor
+            ScriptPickerNext.TextSize = 9
+            ScriptPickerNext.ZIndex = 42
+            ScriptPickerNext.Parent = ScriptPickerPanel
 
             local ScannerInput = game:GetService("UserInputService")
             local Dragging = false
@@ -34550,31 +36875,69 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     InviteButton.Text = "Invite link copied"
                     task.delay(1.5, function()
                         if InviteButton and InviteButton.Parent then
-                            InviteButton.Text = "https://discord.gg/4ZdKEk8HsZ"
+                            InviteButton.Text = "discord.gg/4ZdKEk8HsZ"
                         end
                     end)
                 end
             end)
 
+            local function CreateHiddenScannerControl(Name, TextValue)
+                local Button = Instance.new("TextButton")
+                Button.Name = Name
+                Button.Size = UDim2.fromOffset(1, 1)
+                Button.Position = UDim2.fromOffset(-20, -20)
+                Button.BackgroundTransparency = 1
+                Button.TextTransparency = 1
+                Button.Visible = false
+                Button.Active = true
+                Button.AutoButtonColor = false
+                Button.Text = TextValue
+                Button.Parent = ScannerGui
+                return Button
+            end
+
+            local StopButton = CreateHiddenScannerControl("StopScanAction", "STOP")
+            local CopyPathsButton = CreateHiddenScannerControl("CopyPathsAction", "COPY PATHS")
+            local SaveReportButton = CreateHiddenScannerControl("SaveReportAction", "SAVE REPORT")
+            local ClearReferencesButton = CreateHiddenScannerControl("ClearReferencesAction", "CLEAR REFERENCES")
+            local ModuleToggleButton = CreateHiddenScannerControl("ModuleToggleAction", "MODULES: ON")
+            local GcToggleButton = CreateHiddenScannerControl("GcToggleAction", "GC / UPVALUES: ON")
+            local RemoteToggleButton = CreateHiddenScannerControl("RemoteToggleAction", "REMOTES: ON")
+            local PlayerToggleButton = CreateHiddenScannerControl("PlayerToggleAction", "PLAYER ROOTS: ON")
+
             local UnsupportedOpcodeLogged = false
-            local YieldEvery = 5
-            local MaxOutputLines = 220
-            local MaxVisitedObjects = 85000
-            local MaxScriptObjects = 1800
-            local RequestedScriptLimit = 1800
-            local Header = "--[[ Valm Dex Script Reconstructor. YSS Scanner. ]]"
+            local YieldEvery = 2
+            local MaxOutputLines = 500
+            local MaxVisitedObjects = 250000
+            local MaxScriptObjects = 5000
+            local RequestedScriptLimit = 5000
+            local ScanLoadedModules = true
+            local ScanGcReferences = false
+            local ScanRemoteInventoryEnabled = false
+            local IncludePlayerContainers = true
+            local StopRequested = false
+            local LoadedModuleCount = 0
+            local GcObjectCount = 0
+            local GcStringCount = 0
+            local RootScanSummary = ""
+            local LastReport = ""
+            local Header = "--[[ Valm Dex Script Reconstructor. Selectable Valm DeepDig and YSS V1 reference reconstruction. ]]"
             local OutputLines = {}
             local FoundPaths = {}
             local FoundSeen = {}
+            local ReadableSourceRecords = {}
+            local ReadableSourceByteCount = 0
+            local CrossSourceMatchingEnabled = false
             local DecompiledCount = 0
             local ReferenceObjectsCreated = 0
             local WorkspaceScriptsFound = 0
             local ReplicatedStorageScriptsFound = 0
             local FailedCount = 0
             local ObjectCount = 0
-            local ScriptObjects = {}
             local ServerReconstructionRoots = {}
             local ReconstructedObjectSeen = {}
+            local ReferenceModuleHints = {}
+            local ReferenceClassHints = {}
             local SnapshotReady = false
             local SnapshotBusy = false
             local Busy = false
@@ -34598,6 +36961,91 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 ServerScriptService = true,
                 ServerStorage = true
             }
+            local ServiceScanCounts = {}
+            local DeepFunctionsInspected = 0
+            local DeepFunctionsDecompiled = 0
+            local DeepFunctionsWithReferences = 0
+
+            local function UpdateScriptPickerSummary()
+                local SelectedCount = 0
+                for _, Entry in ipairs(ScriptPickerEntries) do
+                    if SelectedScriptMap[Entry.Object] == true then
+                        SelectedCount = SelectedCount + 1
+                    end
+                end
+                ScriptPickerStatus.Text = tostring(SelectedCount) .. " / " .. tostring(#ScriptPickerEntries) .. " selected"
+                SelectScriptsButton.Text = "SCRIPTS"
+                SelectScriptsButton.Active = #ScriptPickerEntries > 0 and not Busy and not WaitingForSnapshot
+                SelectScriptsButton.AutoButtonColor = SelectScriptsButton.Active
+                return SelectedCount
+            end
+
+            RefreshScriptPicker = function(KeepScroll)
+                local PreviousCanvasPosition = KeepScroll and ScriptPickerScroll.CanvasPosition or Vector2.new(0, 0)
+                for _, Child in ipairs(ScriptPickerScroll:GetChildren()) do
+                    if Child:IsA("TextButton") then
+                        Child:Destroy()
+                    end
+                end
+                ScriptPickerRows = {}
+                table.clear(ScriptPickerFilteredEntries)
+                local Query = string.lower(tostring(ScriptPickerSearch.Text or "")):gsub("^%s+", ""):gsub("%s+$", "")
+                for _, Entry in ipairs(ScriptPickerEntries) do
+                    local SearchText = string.lower(tostring(Entry.Label or "") .. " " .. tostring(Entry.Path or ""))
+                    if Query == "" or SearchText:find(Query, 1, true) then
+                        ScriptPickerFilteredEntries[#ScriptPickerFilteredEntries + 1] = Entry
+                    end
+                end
+                local Matching = #ScriptPickerFilteredEntries
+                local PageCount = math.max(1, math.ceil(Matching / ScriptPickerPageSize))
+                ScriptPickerPage = math.clamp(ScriptPickerPage, 1, PageCount)
+                local FirstIndex = (ScriptPickerPage - 1) * ScriptPickerPageSize + 1
+                local LastIndex = math.min(Matching, FirstIndex + ScriptPickerPageSize - 1)
+                local Shown = 0
+                for FilterIndex = FirstIndex, LastIndex do
+                    local Entry = ScriptPickerFilteredEntries[FilterIndex]
+                    Shown = Shown + 1
+                    local RowEntry = Entry
+                    local IsSelected = SelectedScriptMap[RowEntry.Object] == true
+                    local Row = Instance.new("TextButton")
+                    Row.Name = "ScriptSelectionRow"
+                    Row.LayoutOrder = Shown
+                    Row.Size = UDim2.new(1, -6, 0, 23)
+                    Row.BackgroundColor3 = IsSelected and (Theme.ButtonHover or Accent) or Surface
+                    Row.BackgroundTransparency = IsSelected and 0.08 or 0
+                    Row.BorderSizePixel = 0
+                    Row.AutoButtonColor = false
+                    Row.Font = Enum.Font.Gotham
+                    Row.Text = (IsSelected and "[✓]  " or "[ ]  ") .. RowEntry.Label
+                    Row.TextColor3 = TextColor
+                    Row.TextSize = 9
+                    Row.TextXAlignment = Enum.TextXAlignment.Left
+                    Row.TextTruncate = Enum.TextTruncate.AtEnd
+                    Row.ZIndex = 42
+                    Row.Parent = ScriptPickerScroll
+                    Row.Activated:Connect(function()
+                        SelectedScriptMap[RowEntry.Object] = not (SelectedScriptMap[RowEntry.Object] == true)
+                        RefreshScriptPicker(true)
+                    end)
+                    ScriptPickerRows[#ScriptPickerRows + 1] = Row
+                end
+                ScriptPickerScroll.CanvasPosition = PreviousCanvasPosition
+                local SelectedCount = UpdateScriptPickerSummary()
+                ScriptPickerPageLabel.Text = "Page " .. tostring(ScriptPickerPage) .. " / " .. tostring(PageCount) .. "  ·  " .. tostring(Matching) .. " matches"
+                ScriptPickerPrevious.Active = ScriptPickerPage > 1
+                ScriptPickerPrevious.AutoButtonColor = ScriptPickerPrevious.Active
+                ScriptPickerPrevious.TextTransparency = ScriptPickerPrevious.Active and 0 or 0.45
+                ScriptPickerNext.Active = ScriptPickerPage < PageCount
+                ScriptPickerNext.AutoButtonColor = ScriptPickerNext.Active
+                ScriptPickerNext.TextTransparency = ScriptPickerNext.Active and 0 or 0.45
+                if #ScriptPickerEntries == 0 then
+                    ScriptPickerStatus.Text = "Discover scripts first"
+                elseif Matching == 0 then
+                    ScriptPickerStatus.Text = tostring(SelectedCount) .. " selected · no matches"
+                else
+                    ScriptPickerStatus.Text = tostring(SelectedCount) .. " / " .. tostring(#ScriptPickerEntries) .. " selected"
+                end
+            end
 
             local function PutStatus(Value)
                 StatusLabel.Text = "Status: " .. tostring(Value)
@@ -34606,6 +37054,58 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             local function PutEstimate(Value)
                 EstimateLabel.Text = "Estimated time: " .. tostring(Value)
             end
+
+            ScriptPickerClose.Activated:Connect(function()
+                ScriptPickerPanel.Visible = false
+            end)
+
+            ScriptPickerSearch:GetPropertyChangedSignal("Text"):Connect(function()
+                ScriptPickerPage = 1
+                RefreshScriptPicker()
+            end)
+
+            ScriptPickerPrevious.Activated:Connect(function()
+                if ScriptPickerPage > 1 then
+                    ScriptPickerPage = ScriptPickerPage - 1
+                    RefreshScriptPicker()
+                end
+            end)
+
+            ScriptPickerNext.Activated:Connect(function()
+                local PageCount = math.max(1, math.ceil(#ScriptPickerFilteredEntries / ScriptPickerPageSize))
+                if ScriptPickerPage < PageCount then
+                    ScriptPickerPage = ScriptPickerPage + 1
+                    RefreshScriptPicker()
+                end
+            end)
+
+            ScriptPickerAll.Activated:Connect(function()
+                for _, Entry in ipairs(ScriptPickerEntries) do
+                    SelectedScriptMap[Entry.Object] = true
+                end
+                RefreshScriptPicker(true)
+            end)
+
+            ScriptPickerNone.Activated:Connect(function()
+                for _, Entry in ipairs(ScriptPickerEntries) do
+                    SelectedScriptMap[Entry.Object] = false
+                end
+                RefreshScriptPicker(true)
+            end)
+
+            SelectScriptsButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then
+                    return
+                end
+                if not SnapshotReady then
+                    PutStatus("Press Discover first. You can choose individual scripts after the list is built.")
+                    return
+                end
+                ScriptPickerPanel.Visible = not ScriptPickerPanel.Visible
+                if ScriptPickerPanel.Visible then
+                    RefreshScriptPicker()
+                end
+            end)
 
             local function PutResults()
                 local First = math.max(1, #OutputLines - MaxOutputLines + 1)
@@ -34747,6 +37247,10 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 AddOutput("XPCALL REMOTE SCANNER")
                 AddOutput("Inspecting remote instances without invoking them.")
                 for Index, Object in ipairs(Descendants) do
+                    if StopRequested then
+                        AddOutput("Remote inventory stopped by user.")
+                        break
+                    end
                     local InspectSuccess, RemoteInfo = xpcall(function()
                         local ClassName = Object.ClassName
                         if ClassName == "RemoteEvent" or ClassName == "RemoteFunction" or ClassName == "UnreliableRemoteEvent" then
@@ -34809,6 +37313,30 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 local Name = "Unknown"
                 pcall(function() Name = Object.Name end)
                 return tostring(Name)
+            end
+
+            local function BuildScriptPickerEntries()
+                ScriptPickerPage = 1
+                table.clear(ScriptPickerEntries)
+                for Index, Object in ipairs(ScriptObjects) do
+                    local Name = "Unknown"
+                    local ClassName = "Script"
+                    local ParentName = "Detached"
+                    pcall(function()
+                        Name = Object.Name
+                        ClassName = Object.ClassName
+                        ParentName = Object.Parent and Object.Parent.Name or "Detached"
+                    end)
+                    ScriptPickerEntries[#ScriptPickerEntries + 1] = {
+                        Object = Object,
+                        Label = tostring(Name) .. "  ·  " .. tostring(ParentName) .. "  [" .. tostring(ClassName) .. "]",
+                        Path = GetPath(Object)
+                    }
+                    if Index % 100 == 0 then
+                        task.wait()
+                    end
+                end
+                RefreshScriptPicker()
             end
 
             local function IsScript(Object)
@@ -34895,10 +37423,21 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             local function CollectScripts()
                 local Roots = {}
                 local RootSeen = {}
-                local RootNames = {
-                    "ReplicatedStorage",
-                    "Workspace"
-                }
+                local PlayersService = GetService("Players")
+                local LocalPlayer = PlayersService and PlayersService.LocalPlayer
+                local PlayerScriptsRoot = nil
+                local PlayerGuiRoot = nil
+                local CharacterRoot = nil
+                pcall(function() PlayerScriptsRoot = LocalPlayer and LocalPlayer:FindFirstChild("PlayerScripts") end)
+                pcall(function() PlayerGuiRoot = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui") end)
+                pcall(function() CharacterRoot = LocalPlayer and LocalPlayer.Character end)
+
+                local ServerScriptService = GetService("ServerScriptService")
+                local ServerStorage = GetService("ServerStorage")
+
+                local ScopeRoots = {}
+                local ScopeRootSeen = {}
+                local HasExplicitScope = not ScanContainerSelection.AllClientViewable
 
                 local function AddRoot(Root, Label)
                     if Root and not RootSeen[Root] then
@@ -34907,67 +37446,228 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     end
                 end
 
-                for _, RootName in ipairs(RootNames) do
-                    AddRoot(GetService(RootName), RootName)
+                local function AddScopeRoot(Root, Label)
+                    if Root and not ScopeRootSeen[Root] then
+                        ScopeRootSeen[Root] = true
+                        ScopeRoots[#ScopeRoots + 1] = Root
+                        AddRoot(Root, Label)
+                    end
+                end
+
+                local function AddAllViewableRoots()
+                    AddRoot(game, "game (all client-visible descendants)")
+                    for _, ServiceName in ipairs({"CoreGui", "CorePackages", "RobloxReplicatedStorage", "Lighting", "SoundService", "TextChatService"}) do
+                        AddRoot(GetService(ServiceName), ServiceName)
+                    end
+                    if IncludePlayerContainers then
+                        AddRoot(PlayerGuiRoot, "LocalPlayer.PlayerGui")
+                        AddRoot(PlayerScriptsRoot, "LocalPlayer.PlayerScripts")
+                        AddRoot(CharacterRoot, "LocalPlayer.Character")
+                    end
+                end
+
+                if ScanContainerSelection.AllClientViewable then
+                    AddAllViewableRoots()
+                else
+                    if ScanContainerSelection.PlayerScripts then AddScopeRoot(PlayerScriptsRoot, "LocalPlayer.PlayerScripts") end
+                    if ScanContainerSelection.PlayerGui then AddScopeRoot(PlayerGuiRoot, "LocalPlayer.PlayerGui") end
+                    if ScanContainerSelection.Character then AddScopeRoot(CharacterRoot, "LocalPlayer.Character") end
+                    if ScanContainerSelection.ReplicatedStorage then AddScopeRoot(GetService("ReplicatedStorage"), "ReplicatedStorage") end
+                    if ScanContainerSelection.ReplicatedFirst then AddScopeRoot(GetService("ReplicatedFirst"), "ReplicatedFirst") end
+                    if ScanContainerSelection.Workspace then AddScopeRoot(GetService("Workspace"), "Workspace") end
+                    if ScanContainerSelection.CoreGui then AddScopeRoot(GetService("CoreGui"), "CoreGui") end
+                    if ScanContainerSelection.CorePackages then AddScopeRoot(GetService("CorePackages"), "CorePackages") end
+                    if ScanContainerSelection.RobloxReplicatedStorage then AddScopeRoot(GetService("RobloxReplicatedStorage"), "RobloxReplicatedStorage") end
+                    if ScanContainerSelection.Lighting then AddScopeRoot(GetService("Lighting"), "Lighting") end
+                    if ScanContainerSelection.SoundService then AddScopeRoot(GetService("SoundService"), "SoundService") end
+                    if ScanContainerSelection.TextChatService then AddScopeRoot(GetService("TextChatService"), "TextChatService") end
+                    if ScanContainerSelection.StarterGui then AddScopeRoot(GetService("StarterGui"), "StarterGui") end
+                    if ScanContainerSelection.StarterPlayer then AddScopeRoot(GetService("StarterPlayer"), "StarterPlayer") end
+                end
+
+                local function IsWithin(Object, Parent)
+                    if not Object or not Parent then return false end
+                    if Object == Parent then return true end
+                    local Success, Result = pcall(function()
+                        return Object:IsDescendantOf(Parent)
+                    end)
+                    return Success and Result == true
+                end
+
+                local function IsServerOnlyObject(Object)
+                    return IsWithin(Object, ServerScriptService) or IsWithin(Object, ServerStorage)
+                end
+
+                local function MatchesScanFilter(Object, ClassName)
+                    if typeof(Object) ~= "Instance" or IsServerOnlyObject(Object) then
+                        return false
+                    end
+
+                    if HasExplicitScope then
+                        local InScope = false
+                        for _, ScopeRoot in ipairs(ScopeRoots) do
+                            if IsWithin(Object, ScopeRoot) then
+                                InScope = true
+                                break
+                            end
+                        end
+                        if not InScope then
+                            return false
+                        end
+                    end
+
+                    if ClassName == "LocalScript" then
+                        return ScanScriptTypeSelection.LocalScript == true
+                    elseif ClassName == "ModuleScript" then
+                        return ScanScriptTypeSelection.ModuleScript == true
+                    elseif ClassName == "Script" then
+                        return ScanScriptTypeSelection.Script == true
+                    end
+                    return false
                 end
 
                 local Collected = {}
                 local ScriptSeen = {}
                 local Queue = {}
+                local QueueRootLabels = {}
                 local QueueSeen = {}
                 local QueueIndex = 1
-                local RootLabels = {}
                 local Traversed = 0
                 local Truncated = false
 
-                local function Enqueue(Object)
-                    if Object and not QueueSeen[Object] then
+                local function Enqueue(Object, RootLabel)
+                    if Object and Object ~= ServerScriptService and Object ~= ServerStorage and not QueueSeen[Object] then
                         QueueSeen[Object] = true
                         Queue[#Queue + 1] = Object
+                        QueueRootLabels[#Queue] = RootLabel or "game"
                     end
                 end
 
                 for _, Entry in ipairs(Roots) do
-                    Enqueue(Entry.Object)
-                    RootLabels[#RootLabels + 1] = Entry.Label
+                    Enqueue(Entry.Object, Entry.Label)
                 end
 
                 while QueueIndex <= #Queue do
+                    if StopRequested then
+                        Truncated = true
+                        break
+                    end
                     if Traversed >= MaxVisitedObjects then
                         Truncated = true
                         break
                     end
 
                     local Object = Queue[QueueIndex]
+                    local RootLabel = QueueRootLabels[QueueIndex] or "game"
                     QueueIndex = QueueIndex + 1
                     Traversed = Traversed + 1
 
-                    if IsScript(Object) and not ScriptSeen[Object] then
-                        ScriptSeen[Object] = true
-                        Collected[#Collected + 1] = Object
-                        if #Collected >= MaxScriptObjects then
-                            Truncated = true
-                            break
-                        end
-                    end
-
-                    local ChildSuccess, Children = pcall(function()
-                        return Object:GetChildren()
+                    local IsGeneratedReference = false
+                    pcall(function()
+                        IsGeneratedReference = Object:GetAttribute("ValmLocalOnly") == true
+                            or Object:GetAttribute("ValmReconstructionRoot") == true
+                            or Object:GetAttribute("ValmReferenceOnly") == true
                     end)
-                    if ChildSuccess and type(Children) == "table" then
-                        for _, Child in ipairs(Children) do
-                            Enqueue(Child)
+
+                    if not IsGeneratedReference then
+                        ServiceScanCounts[RootLabel] = (ServiceScanCounts[RootLabel] or 0) + 1
+                        local ClassName = nil
+                        pcall(function() ClassName = Object.ClassName end)
+                        local IsCandidate = ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript"
+
+                        if IsCandidate and not ScriptSeen[Object] and MatchesScanFilter(Object, ClassName) then
+                            ScriptSeen[Object] = true
+                            Collected[#Collected + 1] = Object
+                            if #Collected >= MaxScriptObjects then
+                                Truncated = true
+                                break
+                            end
+                        end
+
+                        local ChildSuccess, Children = pcall(function()
+                            return Object:GetChildren()
+                        end)
+                        if ChildSuccess and type(Children) == "table" then
+                            for _, Child in ipairs(Children) do
+                                Enqueue(Child, RootLabel)
+                            end
                         end
                     end
 
-                    if Traversed % 250 == 0 then
+                    if Traversed % 100 == 0 then
                         task.wait()
                     end
                 end
 
+                local NilInstanceGetter = type(env) == "table" and (env.getnilinstances or env.get_nil_instances) or nil
+                if type(NilInstanceGetter) ~= "function" then
+                    NilInstanceGetter = GetGlobal("getnilinstances") or GetGlobal("get_nil_instances")
+                end
+                if type(NilInstanceGetter) == "function" and not StopRequested then
+                    local NilSuccess, NilInstances = pcall(NilInstanceGetter)
+                    if NilSuccess and type(NilInstances) == "table" then
+                        for NilIndex, NilObject in ipairs(NilInstances) do
+                            if StopRequested then
+                                Truncated = true
+                                break
+                            end
+                            local NilClass = nil
+                            pcall(function() NilClass = NilObject.ClassName end)
+                            if (NilClass == "Script" or NilClass == "LocalScript" or NilClass == "ModuleScript")
+                                and not ScriptSeen[NilObject]
+                                and MatchesScanFilter(NilObject, NilClass) then
+                                ScriptSeen[NilObject] = true
+                                Collected[#Collected + 1] = NilObject
+                                if #Collected >= MaxScriptObjects then
+                                    Truncated = true
+                                    break
+                                end
+                            end
+                            if NilIndex % 100 == 0 then task.wait() end
+                        end
+                    end
+                end
+
+                local DiscoveredLoadedModules = 0
+                if ScanLoadedModules and not StopRequested then
+                    local LoadedModuleGetter = type(env) == "table" and env.getloadedmodules or nil
+                    if type(LoadedModuleGetter) ~= "function" then
+                        LoadedModuleGetter = GetGlobal("getloadedmodules")
+                    end
+                    if type(LoadedModuleGetter) == "function" then
+                        local ModulesSuccess, Modules = pcall(LoadedModuleGetter)
+                        if ModulesSuccess and type(Modules) == "table" then
+                            for ModuleIndex, ModuleObject in ipairs(Modules) do
+                                if StopRequested then
+                                    Truncated = true
+                                    break
+                                end
+                                if not ScriptSeen[ModuleObject] and MatchesScanFilter(ModuleObject, "ModuleScript") then
+                                    ScriptSeen[ModuleObject] = true
+                                    Collected[#Collected + 1] = ModuleObject
+                                    DiscoveredLoadedModules = DiscoveredLoadedModules + 1
+                                    if #Collected >= MaxScriptObjects then
+                                        Truncated = true
+                                        break
+                                    end
+                                end
+                                if ModuleIndex % 100 == 0 then
+                                    task.wait()
+                                end
+                            end
+                        end
+                    end
+                end
+
+                local SortPaths = {}
+                for ScriptIndex, ScriptObject in ipairs(Collected) do
+                    SortPaths[ScriptObject] = GetPath(ScriptObject)
+                    if ScriptIndex % 100 == 0 then task.wait() end
+                end
+
                 table.sort(Collected, function(Left, Right)
-                    local LeftPath = GetPath(Left)
-                    local RightPath = GetPath(Right)
+                    local LeftPath = SortPaths[Left] or ""
+                    local RightPath = SortPaths[Right] or ""
                     local LeftRank = LeftPath:sub(1, 17) == "ReplicatedStorage" and 1 or 2
                     local RightRank = RightPath:sub(1, 17) == "ReplicatedStorage" and 1 or 2
                     if LeftRank ~= RightRank then
@@ -34976,7 +37676,13 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     return LeftPath < RightPath
                 end)
 
-                return Collected, Traversed, table.concat(RootLabels, ", "), Truncated
+                LoadedModuleCount = DiscoveredLoadedModules
+                local SummaryNames = {}
+                for _, RootEntry in ipairs(Roots) do
+                    SummaryNames[#SummaryNames + 1] = RootEntry.Label
+                end
+                RootScanSummary = table.concat(SummaryNames, ", ")
+                return Collected, Traversed, RootScanSummary, Truncated, DiscoveredLoadedModules
             end
 
             local function GetPathSegments(Object)
@@ -35030,33 +37736,24 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 if not Success or type(Descendants) ~= "table" then
                     return
                 end
-                for Index = #Descendants, 1, -1 do
-                    local Current = Descendants[Index]
+                for _, Current in ipairs(Descendants) do
                     local IsReconstructed = false
                     pcall(function()
-                        IsReconstructed = Current:GetAttribute("ValmReconstructed") == true or Current:GetAttribute("ValmReconstructionRoot") == true
+                        IsReconstructed = Current:GetAttribute("ValmReconstructed") == true
                     end)
-                    if IsReconstructed then
-                        local ShouldDestroy = false
-                        if Current:IsA("Script") or Current:IsA("LocalScript") or Current:IsA("ModuleScript") then
-                            local SourceRecovered = false
-                            pcall(function()
-                                SourceRecovered = Current:GetAttribute("ValmSourceRecovered") == true
-                            end)
-                            local ExistingSource = nil
-                            local CurrentProperties = Current :: any
-                            local ReadSuccess = pcall(function()
-                                ExistingSource = CurrentProperties.Source
-                            end)
-                            ShouldDestroy = not SourceRecovered or ReadSuccess and IsUnavailableSource(ExistingSource)
-                        elseif Current:IsA("StringValue") then
-                            ShouldDestroy = IsUnavailableSource(Current.Value)
-                        end
-                        if ShouldDestroy then
-                            pcall(function()
-                                Current:Destroy()
-                            end)
-                        end
+                    if IsReconstructed and (Current:IsA("Script") or Current:IsA("LocalScript") or Current:IsA("ModuleScript")) then
+                        local ReadableSource = nil
+                        local ReadSuccess = pcall(function()
+                            ReadableSource = (Current :: any).Source
+                        end)
+                        pcall(function()
+                            Current:SetAttribute("ValmSourceUnreadable", not ReadSuccess)
+                            if ReadSuccess and IsUnavailableSource(ReadableSource) then
+                                Current:SetAttribute("ValmSourceUnavailable", true)
+                            elseif ReadSuccess then
+                                Current:SetAttribute("ValmSourceUnavailable", false)
+                            end
+                        end)
                     end
                 end
             end
@@ -35102,9 +37799,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                                 Root = LegacyRoot
                             end
                         elseif LegacyOwned then
-                            pcall(function()
-                                LegacyRoot:Destroy()
-                            end)
+                            return nil, "The legacy reconstruction name is occupied by a non-folder object; it was preserved"
                         end
                     end
                 end
@@ -35118,10 +37813,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         return nil, "VD Reconst already exists in " .. ServerRootName .. " and is not owned by this reconstructor"
                     end
                     if not Root:IsA("Folder") then
-                        pcall(function()
-                            Root:Destroy()
-                        end)
-                        Root = nil
+                        return nil, "VD Reconst is occupied by a non-folder object; it was preserved"
                     end
                 end
 
@@ -35161,6 +37853,15 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     return false
                 end
                 local TrimmedSource = (Source:gsub("^%s+", ""))
+                local ApproximateHeader = "--[[ Valm Decompiler: best-effort"
+                local ApproximateStart = TrimmedSource:find(ApproximateHeader, 1, true)
+                if ApproximateStart then
+                    local ApproximateSource = TrimmedSource:sub(ApproximateStart)
+                    local BodyStart = ApproximateSource:find("\n\n", 1, true)
+                    if BodyStart and ApproximateSource:sub(BodyStart + 2):match("%S") then
+                        return true
+                    end
+                end
                 local Lower = string.lower(TrimmedSource:sub(1, 1024))
                 local InvalidMarkers = {
                     "decompilation failed",
@@ -35223,21 +37924,15 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             end
 
             local function DecompileForReconstruction(Object)
+                if IsUnderServerService(Object) then
+                    return nil, "server-only script source is not inspected; only references from client-visible scripts are reconstructed"
+                end
                 local ObjectProperties = Object :: any
                 local SourceReadSuccess, DirectSource = pcall(function()
                     return ObjectProperties.Source
                 end)
                 if SourceReadSuccess and IsValidDecompile(DirectSource) then
                     return DirectSource
-                end
-                if IsUnderServerService(Object) then
-                    return nil, "script source is not readable in this context"
-                end
-                if type(env) == "table" and type(env.isViableDecompileScript) == "function" then
-                    local ViableSuccess, IsViable = pcall(env.isViableDecompileScript, Object)
-                    if not ViableSuccess or not IsViable then
-                        return nil, "script is not client-visible or its RunContext is not supported by this executor"
-                    end
                 end
                 local Decompiler = type(env) == "table" and env.decompile or nil
                 if type(Decompiler) ~= "function" then
@@ -35269,7 +37964,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 return nil, FailureText
             end
 
-            local ReferenceHeader = "--[[ YSS V1 x Project Syn reference reconstruction. Reconstructed source is not guaranteed to match the original server source. ]]"
+            local ReferenceHeader = "--[[ Valm Reconstructed - Rewritation of Syn Project ]]--\n\n-- I love you 7n8z"
             local function EscapePattern(Value)
                 return tostring(Value):gsub("([^%w])", "%%%1")
             end
@@ -35363,21 +38058,26 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 return false
             end
 
-            local function ExtractFunction(SourceCode, FunctionName)
+            local function ExtractFunction(SourceCode, FunctionName, ExistingTokens)
                 if type(SourceCode) ~= "string" or type(FunctionName) ~= "string" or not FunctionName:match("^[%a_][%w_]*$") then
                     return nil
                 end
-                local Tokens = TokenizeSourceBlocks(SourceCode)
+                local Tokens = type(ExistingTokens) == "table" and ExistingTokens or TokenizeSourceBlocks(SourceCode)
                 local FunctionTokenIndex = nil
                 local ArgumentTokenIndex = nil
+                local IsMethodFunction = false
                 for Index, Token in ipairs(Tokens) do
                     if Token.Value == "function" then
                         local Cursor = Index + 1
                         local CandidateName = Tokens[Cursor]
                         if CandidateName and CandidateName.Value:match("^[%a_][%w_]*$") then
                             local LastName = CandidateName.Value
+                            local HasMethodSeparator = false
                             Cursor = Cursor + 1
                             while Tokens[Cursor] and (Tokens[Cursor].Value == "." or Tokens[Cursor].Value == ":") do
+                                if Tokens[Cursor].Value == ":" then
+                                    HasMethodSeparator = true
+                                end
                                 Cursor = Cursor + 1
                                 if not Tokens[Cursor] then
                                     break
@@ -35388,6 +38088,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                             if LastName == FunctionName and Tokens[Cursor] and Tokens[Cursor].Value == "(" then
                                 FunctionTokenIndex = Index
                                 ArgumentTokenIndex = Cursor
+                                IsMethodFunction = HasMethodSeparator
                                 break
                             end
                         elseif CandidateName and CandidateName.Value == "(" and Tokens[Index - 1] and Tokens[Index - 1].Value == "=" and Tokens[Index - 2] and Tokens[Index - 2].Value == FunctionName then
@@ -35423,58 +38124,1034 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 if not EndPosition then
                     return nil
                 end
-                return "function " .. FunctionName .. SourceCode:sub(Tokens[ArgumentTokenIndex].Start, EndPosition)
+                local ArgumentSource = SourceCode:sub(Tokens[ArgumentTokenIndex].Start, EndPosition)
+                if IsMethodFunction then
+                    local RemainingArguments = ArgumentSource:sub(2)
+                    if RemainingArguments:match("^%s*%)") then
+                        ArgumentSource = "(self" .. RemainingArguments
+                    else
+                        ArgumentSource = "(self, " .. RemainingArguments
+                    end
+                end
+                return "local function " .. FunctionName .. ArgumentSource
             end
 
-            local function CreateReferenceFolder(Parent, Name, CountAsReconstruction)
+            local function ExtractAnonymousFunction(SourceCode, FunctionName, ExistingTokens)
+                if type(SourceCode) ~= "string" or type(FunctionName) ~= "string" or not FunctionName:match("^[%a_][%w_]*$") then
+                    return nil
+                end
+                local Tokens = type(ExistingTokens) == "table" and ExistingTokens or TokenizeSourceBlocks(SourceCode)
+                local FunctionTokenIndex = nil
+                local ArgumentTokenIndex = nil
+                for Index, Token in ipairs(Tokens) do
+                    if Token.Value == "function" and Tokens[Index + 1] and Tokens[Index + 1].Value == "(" then
+                        FunctionTokenIndex = Index
+                        ArgumentTokenIndex = Index + 1
+                        break
+                    end
+                end
+                if not FunctionTokenIndex or not ArgumentTokenIndex then
+                    return nil
+                end
+                for Index = 1, FunctionTokenIndex - 1 do
+                    if Tokens[Index].Value ~= "return" and Tokens[Index].Value ~= "(" and Tokens[Index].Value ~= ")" then
+                        return nil
+                    end
+                end
+                local Stack = {}
+                local EndPosition = nil
+                for Index = FunctionTokenIndex, #Tokens do
+                    local Value = Tokens[Index].Value
+                    if Value == "function" or Value == "if" or Value == "repeat" or Value == "do" then
+                        Stack[#Stack + 1] = Value
+                    elseif Value == "until" then
+                        if Stack[#Stack] == "repeat" then
+                            table.remove(Stack)
+                        end
+                    elseif Value == "end" then
+                        if #Stack > 0 then
+                            table.remove(Stack)
+                            if #Stack == 0 then
+                                EndPosition = Tokens[Index].End
+                                break
+                            end
+                        end
+                    end
+                end
+                if not EndPosition then
+                    return nil
+                end
+                local ArgumentSource = SourceCode:sub(Tokens[ArgumentTokenIndex].Start, EndPosition)
+                return "local function " .. FunctionName .. ArgumentSource
+            end
+
+            local function GetIdentifierWords(Value)
+                local SplitValue = tostring(Value or ""):gsub("(%l)(%u)", "%1 %2"):gsub("(%u)(%u%l)", "%1 %2")
+                local StopWords = {
+                    ["and"] = true,
+                    are = true,
+                    ["for"] = true,
+                    get = true,
+                    the = true,
+                    to = true,
+                    with = true
+                }
+                local Words = {}
+                local Seen = {}
+                for Word in SplitValue:lower():gmatch("[%a_][%w_]*") do
+                    if #Word >= 3 and not StopWords[Word] and not Seen[Word] then
+                        Seen[Word] = true
+                        Words[#Words + 1] = Word
+                    end
+                end
+                return Words
+            end
+
+            local function GetWordOverlapScore(TargetWords, CandidateWords)
+                if type(TargetWords) ~= "table" or type(CandidateWords) ~= "table" or #TargetWords == 0 or #CandidateWords == 0 then
+                    return 0
+                end
+                local Matched = 0
+                for _, TargetWord in ipairs(TargetWords) do
+                    for _, CandidateWord in ipairs(CandidateWords) do
+                        local Match = TargetWord == CandidateWord
+                        if not Match and math.min(#TargetWord, #CandidateWord) >= 4 then
+                            Match = TargetWord:sub(1, 4) == CandidateWord:sub(1, 4)
+                                or TargetWord:sub(1, 5) == CandidateWord:sub(1, 5)
+                        end
+                        if Match then
+                            Matched = Matched + 1
+                            break
+                        end
+                    end
+                end
+                return Matched / #TargetWords
+            end
+
+            local function GetStringSimilarity(FirstValue, SecondValue)
+                local First = tostring(FirstValue or "")
+                local Second = tostring(SecondValue or "")
+                local FirstLength = #First
+                local SecondLength = #Second
+                local Longest = math.max(FirstLength, SecondLength)
+                if Longest == 0 then
+                    return 1
+                end
+                if Longest > 96 then
+                    return 0
+                end
+                local Previous = {}
+                for Column = 0, SecondLength do
+                    Previous[Column] = Column
+                end
+                for Row = 1, FirstLength do
+                    local Current = {[0] = Row}
+                    for Column = 1, SecondLength do
+                        local Cost = First:sub(Row, Row) == Second:sub(Column, Column) and 0 or 1
+                        Current[Column] = math.min(
+                            Previous[Column] + 1,
+                            Current[Column - 1] + 1,
+                            Previous[Column - 1] + Cost
+                        )
+                    end
+                    Previous = Current
+                end
+                return 1 - Previous[SecondLength] / Longest
+            end
+
+            local function GetReferenceEvidenceLines(SourceCode, TargetName, MaxLines)
+                local Evidence = {}
+                if type(SourceCode) ~= "string" or SourceCode == "" then
+                    return Evidence
+                end
+                local Target = string.lower(tostring(TargetName or ""))
+                if Target == "" then
+                    return Evidence
+                end
+                local Limit = math.max(1, math.min(20, tonumber(MaxLines) or 12))
+                local LineNumber = 0
+                for Line in SourceCode:gmatch("[^\r\n]+") do
+                    LineNumber = LineNumber + 1
+                    if string.lower(Line):find(Target, 1, true) then
+                        local CleanLine = Line:gsub("^%s+", ""):gsub("%s+$", "")
+                        if #CleanLine > 360 then
+                            CleanLine = CleanLine:sub(1, 357) .. "..."
+                        end
+                        Evidence[#Evidence + 1] = {Line = LineNumber, Text = CleanLine}
+                        if #Evidence >= Limit then
+                            break
+                        end
+                    end
+                end
+                return Evidence
+            end
+
+            local function GetReferenceEvidenceSource(SourceCode, SourceName)
+                if type(SourceCode) == "string" and SourceCode ~= "" then
+                    return SourceCode
+                end
+                local ExpectedName = tostring(SourceName or "")
+                if ExpectedName == "" then
+                    return nil
+                end
+                for _, Record in ipairs(ReadableSourceRecords) do
+                    if Record.SourceName == ExpectedName then
+                        return Record.Source
+                    end
+                end
+                for _, Record in ipairs(ReadableSourceRecords) do
+                    if tostring(Record.SourceName or ""):find(ExpectedName, 1, true) then
+                        return Record.Source
+                    end
+                end
+                return nil
+            end
+
+            local function GetDeclaredFunctionNames(SourceCodeOrTokens)
+                local Tokens = type(SourceCodeOrTokens) == "table" and SourceCodeOrTokens or TokenizeSourceBlocks(tostring(SourceCodeOrTokens or ""))
+                local Names = {}
+                local SeenNames = {}
+                for Index, Token in ipairs(Tokens) do
+                    if Token.Value == "function" then
+                        local Cursor = Index + 1
+                        local CandidateName = nil
+                        if Tokens[Cursor] and Tokens[Cursor].Value == "(" then
+                            if Tokens[Index - 1] and Tokens[Index - 1].Value == "=" and Tokens[Index - 2] then
+                                CandidateName = Tokens[Index - 2].Value
+                            end
+                        elseif Tokens[Cursor] and Tokens[Cursor].Value:match("^[%a_][%w_]*$") then
+                            CandidateName = Tokens[Cursor].Value
+                            Cursor = Cursor + 1
+                            while Tokens[Cursor] and (Tokens[Cursor].Value == "." or Tokens[Cursor].Value == ":") do
+                                Cursor = Cursor + 1
+                                if Tokens[Cursor] and Tokens[Cursor].Value:match("^[%a_][%w_]*$") then
+                                    CandidateName = Tokens[Cursor].Value
+                                    Cursor = Cursor + 1
+                                else
+                                    CandidateName = nil
+                                    break
+                                end
+                            end
+                        end
+                        if CandidateName and not SeenNames[CandidateName] then
+                            SeenNames[CandidateName] = true
+                            Names[#Names + 1] = CandidateName
+                        end
+                    end
+                end
+                return Names
+            end
+
+            local function ExtractRelatedFunction(SourceCode, TargetName, CandidateNames, RuntimeFunctionName, TargetPath)
+                if type(SourceCode) ~= "string" then
+                    return nil
+                end
+                local Names = {}
+                local SeenNames = {}
+                for _, CandidateName in ipairs(type(CandidateNames) == "table" and CandidateNames or GetDeclaredFunctionNames(SourceCode)) do
+                    CandidateName = tostring(CandidateName or "")
+                    if CandidateName:match("^[%a_][%w_]*$") and not SeenNames[CandidateName] then
+                        SeenNames[CandidateName] = true
+                        Names[#Names + 1] = CandidateName
+                    end
+                end
+                local RuntimeName = tostring(RuntimeFunctionName or "")
+                if RuntimeName:match("^[%a_][%w_]*$") and not SeenNames[RuntimeName] then
+                    SeenNames[RuntimeName] = true
+                    Names[#Names + 1] = RuntimeName
+                end
+                if #Names == 0 then
+                    return nil
+                end
+                local TargetNormalized = string.lower(tostring(TargetName or "")):gsub("[^%w]", "")
+                if #TargetNormalized < 3 then
+                    return nil
+                end
+                local TargetWords = GetIdentifierWords(TargetName)
+                local PathWords = {}
+                local PathWordSeen = {}
+                local PathStopWords = {
+                    server = true,
+                    script = true,
+                    storage = true,
+                    serverscriptservice = true,
+                    serverscript = true,
+                    service = true
+                }
+                for _, PathWord in ipairs(GetIdentifierWords(TargetPath or "")) do
+                    if not PathStopWords[PathWord] and not PathWordSeen[PathWord] then
+                        PathWordSeen[PathWord] = true
+                        PathWords[#PathWords + 1] = PathWord
+                    end
+                end
+                local SourceContainsTarget = string.lower(SourceCode):find(TargetNormalized, 1, true) ~= nil
+                local Tokens = nil
+                local BestFunction = nil
+                local BestName = nil
+                local BestScore = 0
+                local BestMatchType = nil
+                for _, CandidateName in ipairs(Names) do
+                    local CandidateNormalized = string.lower(CandidateName):gsub("[^%w]", "")
+                    local NameScore = 0
+                    local MatchType = nil
+                    if CandidateNormalized == TargetNormalized then
+                        NameScore = 115
+                        MatchType = "function-name match"
+                    elseif #TargetNormalized >= 4 and CandidateNormalized:find(TargetNormalized, 1, true) then
+                        NameScore = 90
+                        MatchType = "function-name match"
+                    elseif #CandidateNormalized >= 8 and TargetNormalized:find(CandidateNormalized, 1, true) then
+                        NameScore = 58 + math.min(8, #CandidateNormalized - 6)
+                        MatchType = "partial function-name match"
+                    else
+                        local Similarity = GetStringSimilarity(CandidateNormalized, TargetNormalized)
+                        if Similarity >= 0.76 and math.min(#CandidateNormalized, #TargetNormalized) >= 8 then
+                            NameScore = 56 + Similarity * 22
+                            MatchType = "function-name similarity match"
+                        else
+                            local NameOverlap = GetWordOverlapScore(TargetWords, GetIdentifierWords(CandidateName))
+                            if NameOverlap >= 0.66 then
+                                NameScore = 52 + NameOverlap * 22
+                                MatchType = "function-name token match"
+                            end
+                        end
+                    end
+                    local ShouldInspectCandidate = NameScore > 0 or SourceContainsTarget or (RuntimeName ~= "" and CandidateName == RuntimeName)
+                    local Extracted = nil
+                    if ShouldInspectCandidate then
+                        if not Tokens then
+                            Tokens = TokenizeSourceBlocks(SourceCode)
+                        end
+                        Extracted = ExtractFunction(SourceCode, CandidateName, Tokens)
+                        if not Extracted and RuntimeName ~= "" and CandidateName == RuntimeName then
+                            Extracted = ExtractAnonymousFunction(SourceCode, CandidateName, Tokens)
+                            if Extracted and not MatchType then
+                                MatchType = "runtime closure-name match"
+                            end
+                        end
+                    end
+                    if Extracted then
+                        local LowerFunction = string.lower(Extracted)
+                        local TargetLiteral = string.lower(tostring(TargetName or ""))
+                        local TargetPattern = "%f[%w_]" .. EscapePattern(TargetLiteral) .. "%f[^%w_]"
+                        local BodyScore = 0
+                        local BodyMatchType = nil
+                        if #TargetLiteral >= 4 and LowerFunction:find(TargetPattern) then
+                            BodyScore = 78
+                            BodyMatchType = "function-body reference match"
+                        else
+                            local BodyOverlap = GetWordOverlapScore(TargetWords, GetIdentifierWords(Extracted))
+                            if BodyOverlap >= 0.66 then
+                                BodyScore = 48 + BodyOverlap * 24
+                                BodyMatchType = "function-body token match"
+                            end
+                        end
+                        if #PathWords >= 2 then
+                            local PathOverlap = GetWordOverlapScore(PathWords, GetIdentifierWords(Extracted))
+                            if PathOverlap >= 0.67 then
+                                local PathScore = 50 + PathOverlap * 30
+                                if PathScore > BodyScore then
+                                    BodyScore = PathScore
+                                    BodyMatchType = "full-path context match"
+                                end
+                            end
+                        end
+                        local Score = math.max(NameScore, BodyScore)
+                        local SelectedMatchType = NameScore >= BodyScore and MatchType or BodyMatchType
+                        if SelectedMatchType == nil and NameScore > 0 then
+                            SelectedMatchType = "function-name match"
+                        end
+                        if Score > BestScore then
+                            BestFunction = Extracted
+                            BestName = CandidateName
+                            BestScore = Score
+                            BestMatchType = SelectedMatchType
+                        end
+                    end
+                end
+                if BestScore < 58 then
+                    return nil
+                end
+                return BestFunction, BestName, BestScore, BestMatchType
+            end
+
+            local function ExtractFunctionDependencies(SourceCode, FunctionSource)
+                local Candidates = {}
+                local CandidateOrder = {}
+                for Line in tostring(SourceCode or ""):gmatch("[^\r\n]+") do
+                    local VariableName, Expression = Line:match("^%s*local%s+([%a_][%w_]*)%s*=%s*(.+)$")
+                    if VariableName and Expression then
+                        local CleanExpression = Expression:gsub(";%s*$", ""):gsub("%s+$", "")
+                        local IsAliasExpression = CleanExpression:match("^game:GetService%s*%(.+%)$") ~= nil
+                            or CleanExpression:match("^game%.[%w_]+$") ~= nil
+                            or CleanExpression:match("^[%a_][%w_]*%.[%w_%.]+$") ~= nil
+                            or CleanExpression:match("^[%a_][%w_]*%[%s*[\"'][%w_]+[\"']%s*%]$") ~= nil
+                            or CleanExpression:match("^[%a_][%w_]*%s*:%s*WaitForChild%s*%(%s*[\"'][%w_]+[\"']%s*%)$") ~= nil
+                            or CleanExpression:match("^[%a_][%w_]*%s*:%s*FindFirstChild%s*%(%s*[\"'][%w_]+[\"']%s*%)$") ~= nil
+                            or CleanExpression:match("^[%a_][%w_]*$") ~= nil
+                            or CleanExpression == "true"
+                            or CleanExpression == "false"
+                            or CleanExpression == "nil"
+                            or CleanExpression == "{}"
+                            or CleanExpression:match("^%-?%d+%.?%d*$") ~= nil
+                            or CleanExpression:match("^%-?%d+%.?%d*[eE][%+%-]?%d+$") ~= nil
+                            or CleanExpression:match('^".*"$') ~= nil
+                            or CleanExpression:match("^'.*'$") ~= nil
+                            or CleanExpression:match("^Enum%.[%w_%.]+$") ~= nil
+                            or CleanExpression:match("^Vector[23]%.new%s*%(") ~= nil
+                            or CleanExpression:match("^Color3%.fromRGB%s*%(") ~= nil
+                            or CleanExpression:match("^UDim2%.new%s*%(") ~= nil
+                            or CleanExpression:match("^CFrame%.new%s*%(") ~= nil
+                        if IsAliasExpression and not Candidates[VariableName] then
+                            Candidates[VariableName] = {Line = "local " .. VariableName .. " = " .. CleanExpression, Expression = CleanExpression}
+                            CandidateOrder[#CandidateOrder + 1] = VariableName
+                        end
+                    end
+                end
+                local Needed = {}
+                local FunctionText = tostring(FunctionSource or "")
+                for VariableName in pairs(Candidates) do
+                    if FunctionText:match("%f[%w_]" .. VariableName .. "%f[^%w_]") then
+                        Needed[VariableName] = true
+                    end
+                end
+                local Added = {}
+                local DependencyLines = {}
+                for Pass = 1, 12 do
+                    local Changed = false
+                    for _, VariableName in ipairs(CandidateOrder) do
+                        local Candidate = Candidates[VariableName]
+                        if Needed[VariableName] and not Added[VariableName] then
+                            Added[VariableName] = true
+                            DependencyLines[#DependencyLines + 1] = Candidate.Line
+                            for ReferencedName in Candidate.Expression:gmatch("[%a_][%w_]*") do
+                                if Candidates[ReferencedName] and not Needed[ReferencedName] then
+                                    Needed[ReferencedName] = true
+                                    Changed = true
+                                end
+                            end
+                        end
+                    end
+                    if not Changed then
+                        break
+                    end
+                end
+                return DependencyLines
+            end
+
+            local function BuildRelatedFunctionBundle(SourceCode, PrimaryFunction, PrimaryFunctionName, MaxFunctions)
+                if type(SourceCode) ~= "string" or type(PrimaryFunction) ~= "string" or PrimaryFunction == "" then
+                    return PrimaryFunction, 0
+                end
+                local Tokens = TokenizeSourceBlocks(SourceCode)
+                local CandidateNames = GetDeclaredFunctionNames(Tokens)
+                local CandidateSet = {}
+                for _, CandidateName in ipairs(CandidateNames) do
+                    CandidateSet[CandidateName] = true
+                end
+                if type(PrimaryFunctionName) == "string" and PrimaryFunctionName:match("^[%a_][%w_]*$") then
+                    CandidateSet[PrimaryFunctionName] = true
+                    local Exists = false
+                    for _, CandidateName in ipairs(CandidateNames) do
+                        if CandidateName == PrimaryFunctionName then
+                            Exists = true
+                            break
+                        end
+                    end
+                    if not Exists then
+                        CandidateNames[#CandidateNames + 1] = PrimaryFunctionName
+                    end
+                end
+                local FunctionSources = {}
+                if type(PrimaryFunctionName) == "string" and PrimaryFunctionName ~= "" then
+                    FunctionSources[PrimaryFunctionName] = PrimaryFunction
+                end
+                local function GetFunctionSource(FunctionName)
+                    local Cached = FunctionSources[FunctionName]
+                    if Cached then
+                        return Cached
+                    end
+                    local Extracted = ExtractFunction(SourceCode, FunctionName, Tokens)
+                    if Extracted then
+                        FunctionSources[FunctionName] = Extracted
+                    end
+                    return Extracted
+                end
+                local FunctionLimit = math.max(1, math.min(12, tonumber(MaxFunctions) or 8))
+                local Ordered = {}
+                local Included = {}
+                local Visiting = {}
+                local function IsFunctionCalled(Body, FunctionName)
+                    local Pattern = "%f[%w_]" .. EscapePattern(FunctionName) .. "%f[^%w_]"
+                    local SearchPosition = 1
+                    while SearchPosition <= #Body do
+                        local First, Last = Body:find(Pattern, SearchPosition)
+                        if not First then
+                            break
+                        end
+                        local Cursor = Last + 1
+                        while Cursor <= #Body and Body:sub(Cursor, Cursor):match("%s") do
+                            Cursor = Cursor + 1
+                        end
+                        if Body:sub(Cursor, Cursor) == "(" then
+                            return true
+                        end
+                        SearchPosition = Last + 1
+                    end
+                    return false
+                end
+                local function VisitFunction(FunctionName, Depth)
+                    if Included[FunctionName] or Visiting[FunctionName] or #Ordered >= FunctionLimit or Depth > 3 then
+                        return
+                    end
+                    local FunctionSource = GetFunctionSource(FunctionName)
+                    if type(FunctionSource) ~= "string" or FunctionSource == "" then
+                        return
+                    end
+                    Visiting[FunctionName] = true
+                    for _, CandidateName in ipairs(CandidateNames) do
+                        if CandidateName ~= FunctionName and CandidateSet[CandidateName] and IsFunctionCalled(FunctionSource, CandidateName) then
+                            VisitFunction(CandidateName, Depth + 1)
+                            if #Ordered >= FunctionLimit then
+                                break
+                            end
+                        end
+                    end
+                    Visiting[FunctionName] = nil
+                    if not Included[FunctionName] and #Ordered < FunctionLimit then
+                        Included[FunctionName] = true
+                        Ordered[#Ordered + 1] = FunctionSource
+                    end
+                end
+                if type(PrimaryFunctionName) == "string" and FunctionSources[PrimaryFunctionName] then
+                    VisitFunction(PrimaryFunctionName, 1)
+                end
+                if #Ordered == 0 then
+                    Ordered[1] = PrimaryFunction
+                elseif type(PrimaryFunctionName) ~= "string" or not Included[PrimaryFunctionName] then
+                    Ordered[#Ordered + 1] = PrimaryFunction
+                end
+                return table.concat(Ordered, "\n\n"), #Ordered
+            end
+
+            local function BuildReferenceOnlyModuleSource(OriginalPath, SourceName, SourceCode, FinalName, ExtractedFunction, RuntimePrelude)
+                local BodyLines = {}
+                local SeenLines = {}
+                local SeenLocalNames = {}
+                local function AddBodyLine(Value)
+                    local Line = tostring(Value or ""):gsub("\r", "")
+                    if Line == "" or SeenLines[Line] then
+                        return
+                    end
+                    local LocalName = Line:match("^%s*local%s+([%a_][%w_]*)")
+                    if LocalName and SeenLocalNames[LocalName] then
+                        return
+                    end
+                    SeenLines[Line] = true
+                    if LocalName then
+                        SeenLocalNames[LocalName] = true
+                    end
+                    BodyLines[#BodyLines + 1] = Line
+                end
+                if type(ExtractedFunction) == "string" and ExtractedFunction:match("%S") then
+                    if type(RuntimePrelude) == "table" then
+                        for _, PreludeLine in ipairs(RuntimePrelude) do
+                            AddBodyLine(PreludeLine)
+                        end
+                    end
+                    for _, DependencyLine in ipairs(ExtractFunctionDependencies(SourceCode, ExtractedFunction)) do
+                        AddBodyLine(DependencyLine)
+                    end
+                    local FunctionBody = ExtractedFunction:gsub("^%s+", ""):gsub("%s+$", "")
+                    if FunctionBody ~= "" then
+                        if #BodyLines > 0 then
+                            BodyLines[#BodyLines + 1] = ""
+                        end
+                        BodyLines[#BodyLines + 1] = FunctionBody
+                    end
+                end
+                if #BodyLines == 0 then
+                    BodyLines[1] = "-- No matching client-visible function source was recovered for " .. tostring(OriginalPath or FinalName or "this reference") .. "."
+                    local EvidenceLines = GetReferenceEvidenceLines(SourceCode, FinalName, 12)
+                    if #EvidenceLines > 0 then
+                        BodyLines[#BodyLines + 1] = ""
+                        BodyLines[#BodyLines + 1] = "-- Related client-visible evidence follows; these lines are references, not a recovered original implementation."
+                        for _, Evidence in ipairs(EvidenceLines) do
+                            BodyLines[#BodyLines + 1] = "-- [source line " .. tostring(Evidence.Line) .. "] " .. tostring(Evidence.Text)
+                        end
+                    end
+                end
+                return ReferenceHeader .. "\n\n" .. table.concat(BodyLines, "\n")
+            end
+
+            local function FindBestReferenceFunction(TargetName, CurrentSource, CurrentSourceName, TargetPath)
+                local BestFunction = nil
+                local BestFunctionName = nil
+                local BestSource = nil
+                local BestSourceName = nil
+                local BestRuntimePrelude = {}
+                local BestRuntimeUpvalues = nil
+                local BestScore = 0
+                local BestMatchType = nil
+                local ConsiderSource = function(CandidateSource, CandidateSourceName, IsCurrentSource, CandidateFunctionNames, CandidateRuntimePrelude, CandidateRuntimeUpvalues, CandidateRuntimeFunctionName)
+                    if type(CandidateSource) ~= "string" or CandidateSource == "" or IsUnavailableSource(CandidateSource) then
+                        return
+                    end
+                    local CandidateFunction, CandidateFunctionName, MatchScore, MatchType = ExtractRelatedFunction(CandidateSource, TargetName, CandidateFunctionNames, CandidateRuntimeFunctionName, TargetPath)
+                    if not CandidateFunction then
+                        return
+                    end
+                    local Score = tonumber(MatchScore) or 0
+                    local NormalizedTarget = string.lower(tostring(TargetName or "")):gsub("[^%w]", "")
+                    local NormalizedPath = string.lower(tostring(CandidateSourceName or "")):gsub("[^%w]", "")
+                    if NormalizedPath ~= "" and NormalizedPath:find(NormalizedTarget, 1, true) then
+                        Score = Score + 28
+                    end
+                    local CandidatePathOverlap = GetWordOverlapScore(GetIdentifierWords(TargetPath or ""), GetIdentifierWords(CandidateSourceName or ""))
+                    if CandidatePathOverlap >= 0.34 then
+                        Score = Score + math.min(18, math.floor(CandidatePathOverlap * 18))
+                    end
+                    if IsCurrentSource then
+                        Score = Score + 2
+                    end
+                    if Score > BestScore then
+                        BestFunction = CandidateFunction
+                        BestFunctionName = CandidateFunctionName
+                        BestSource = CandidateSource
+                        BestSourceName = tostring(CandidateSourceName or "Unknown source")
+                        BestRuntimePrelude = type(CandidateRuntimePrelude) == "table" and CandidateRuntimePrelude or {}
+                        BestRuntimeUpvalues = CandidateRuntimeUpvalues
+                        BestScore = Score
+                        BestMatchType = MatchType
+                    end
+                end
+                local CurrentFunctionNames = nil
+                for _, Record in ipairs(ReadableSourceRecords) do
+                    if Record.Source == CurrentSource and Record.SourceName == CurrentSourceName then
+                        CurrentFunctionNames = Record.FunctionNames
+                        break
+                    end
+                end
+                ConsiderSource(CurrentSource, CurrentSourceName, true, CurrentFunctionNames, nil, nil, nil)
+                if CrossSourceMatchingEnabled then
+                    for _, Record in ipairs(ReadableSourceRecords) do
+                        if Record.Source ~= CurrentSource or Record.SourceName ~= CurrentSourceName then
+                            ConsiderSource(Record.Source, Record.SourceName, false, Record.FunctionNames, Record.RuntimePrelude, Record.RuntimeUpvalues, Record.RuntimeFunctionName)
+                        end
+                    end
+                end
+                return BestFunction, BestFunctionName, BestSource, BestSourceName, BestScore, BestRuntimePrelude, BestRuntimeUpvalues, BestMatchType
+            end
+
+            local function CreateReferenceContainer(Parent, Name, CountAsReconstruction, ContainerClassHint, OriginalPath, SourceName)
+                local ScriptClasses = {Script = true, LocalScript = true, ModuleScript = true}
+                local DesiredClass = ScriptClasses[ContainerClassHint] and ContainerClassHint or nil
+                if ContainerClassHint == true then
+                    DesiredClass = "ModuleScript"
+                end
+
                 local Existing = nil
                 local FindSuccess = pcall(function()
                     Existing = Parent:FindFirstChild(Name)
                 end)
                 if not FindSuccess then
-                    return nil, "Cannot inspect inferred folder " .. tostring(Name)
+                    return nil, "Cannot inspect inferred path segment " .. tostring(Name)
                 end
+
+                local function IsScriptObject(Object)
+                    return Object:IsA("Script") or Object:IsA("LocalScript") or Object:IsA("ModuleScript")
+                end
+
+                local function CreateReplacement(OldObject, ClassName)
+                    local PreviousSource = nil
+                    local PreviousMatchedFunction = false
+                    local PreviousPartialSource = false
+                    local PreviousSourceRecovered = false
+                    local PreviousMatchScore = 0
+                    local PreviousFunctionName = ""
+                    local PreviousMatchedSourceName = ""
+                    pcall(function()
+                        PreviousSource = (OldObject :: any).Source
+                        PreviousMatchedFunction = OldObject:GetAttribute("ValmMatchedFunction") == true
+                        PreviousPartialSource = OldObject:GetAttribute("ValmPartialSource") == true
+                        PreviousSourceRecovered = OldObject:GetAttribute("ValmSourceRecovered") == true
+                        PreviousMatchScore = tonumber(OldObject:GetAttribute("ValmMatchScore")) or 0
+                        PreviousFunctionName = tostring(OldObject:GetAttribute("ValmMatchedFunctionName") or "")
+                        PreviousMatchedSourceName = tostring(OldObject:GetAttribute("ValmMatchedSourceName") or "")
+                    end)
+                    local ReplacementSource = BuildReferenceOnlyModuleSource(OriginalPath, SourceName, nil, Name)
+                    local HasPreviousRecoveredSource = type(PreviousSource) == "string"
+                        and PreviousSource:match("%S") ~= nil
+                        and not IsUnavailableSource(PreviousSource)
+                        and #PreviousSource > #ReplacementSource
+                        and (PreviousMatchedFunction or PreviousSourceRecovered or PreviousPartialSource)
+                    if HasPreviousRecoveredSource then
+                        ReplacementSource = PreviousSource
+                    end
+                    local Replacement = nil
+                    local CreateSuccess, CreateError = pcall(function()
+                        Replacement = Instance.new(ClassName)
+                        Replacement.Name = tostring(Name)
+                        Replacement.Source = ReplacementSource
+                        if Replacement.Source ~= ReplacementSource then
+                            error("executor rejected inferred " .. ClassName .. " source")
+                        end
+                        Replacement:SetAttribute("ValmReconstructed", true)
+                        Replacement:SetAttribute("ValmLocalOnly", true)
+                        Replacement:SetAttribute("ValmReferenceOnly", true)
+                        Replacement:SetAttribute("ValmSourceRecovered", HasPreviousRecoveredSource)
+                        Replacement:SetAttribute("ValmPartialSource", HasPreviousRecoveredSource and PreviousPartialSource or false)
+                        Replacement:SetAttribute("ValmMatchedFunction", HasPreviousRecoveredSource and PreviousMatchedFunction or false)
+                        Replacement:SetAttribute("ValmMatchScore", HasPreviousRecoveredSource and PreviousMatchScore or 0)
+                        Replacement:SetAttribute("ValmMatchedFunctionName", HasPreviousRecoveredSource and PreviousFunctionName or "")
+                        Replacement:SetAttribute("ValmMatchedSourceName", HasPreviousRecoveredSource and PreviousMatchedSourceName or "")
+                        Replacement:SetAttribute("ValmOriginalPath", tostring(OriginalPath or Name))
+                        Replacement:SetAttribute("ValmOriginalClass", ClassName)
+                        Replacement:SetAttribute("ValmOriginalClassName", ClassName)
+                        Replacement:SetAttribute("ValmClassEvidence", "SourceClassEvidence")
+                        Replacement:SetAttribute("ValmReferenceSource", tostring(SourceName or "Client-visible source"))
+                        Replacement:SetAttribute("ValmReferenceEvidence", "Inferred " .. ClassName .. " container")
+                        Replacement.Parent = Parent
+                        if Replacement.Parent ~= Parent then
+                            error("executor rejected inferred " .. ClassName .. " parenting")
+                        end
+                    end)
+                    local MovedChildren = {}
+                    if CreateSuccess and Replacement then
+                        local ChildrenSuccess, Children = pcall(function()
+                            return OldObject:GetChildren()
+                        end)
+                        if not ChildrenSuccess then
+                            CreateSuccess = false
+                            CreateError = "could not enumerate existing container children"
+                        else
+                            for _, Child in ipairs(Children) do
+                                local MoveSuccess = pcall(function()
+                                    Child.Parent = Replacement
+                                end)
+                                if not MoveSuccess or Child.Parent ~= Replacement then
+                                    CreateSuccess = false
+                                    CreateError = "could not preserve an existing child while changing class"
+                                    break
+                                end
+                                MovedChildren[#MovedChildren + 1] = Child
+                            end
+                        end
+                    end
+                    if CreateSuccess and Replacement then
+                        local DestroySuccess = pcall(function()
+                            OldObject:Destroy()
+                        end)
+                        if DestroySuccess then
+                            if CountAsReconstruction == true then
+                                CountReconstructionObject(Replacement)
+                            end
+                            return Replacement
+                        end
+                        CreateSuccess = false
+                        CreateError = "could not replace the older Valm reference container"
+                    end
+                    for _, Child in ipairs(MovedChildren) do
+                        pcall(function()
+                            Child.Parent = OldObject
+                        end)
+                    end
+                    if Replacement then
+                        pcall(function()
+                            Replacement:Destroy()
+                        end)
+                    end
+                    return nil, tostring(CreateError or "could not create inferred script container")
+                end
+
                 if Existing then
-                    if Existing:IsA("Folder") then
-                        if CountAsReconstruction == true then
+                    local IsReference = false
+                    pcall(function()
+                        IsReference = Existing:GetAttribute("ValmReferenceOnly") == true
+                    end)
+                    local ExistingIsScript = IsScriptObject(Existing)
+
+                    if DesiredClass then
+                        if ExistingIsScript and Existing.ClassName == DesiredClass then
+                            if IsReference then
+                                pcall(function()
+                                    Existing:SetAttribute("ValmOriginalClass", DesiredClass)
+                                    Existing:SetAttribute("ValmOriginalClassName", DesiredClass)
+                                    Existing:SetAttribute("ValmClassEvidence", "SourceClassEvidence")
+                                    Existing:SetAttribute("ValmOriginalPath", tostring(OriginalPath or Name))
+                                    Existing:SetAttribute("ValmReferenceSource", tostring(SourceName or "Client-visible source"))
+                                end)
+                                if CountAsReconstruction == true then
+                                    CountReconstructionObject(Existing)
+                                end
+                                return Existing
+                            end
+                            return nil, "A non-Valm script object occupies inferred path " .. tostring(Name)
+                        end
+                        if IsReference and (Existing:IsA("Folder") or ExistingIsScript) then
+                            return CreateReplacement(Existing, DesiredClass)
+                        end
+                        return nil, "An existing object of class " .. tostring(Existing.ClassName) .. " blocks inferred " .. DesiredClass .. " path " .. tostring(Name)
+                    end
+
+                    if Existing:IsA("Folder") or (ExistingIsScript and IsReference) then
+                        if CountAsReconstruction == true and IsReference then
                             CountReconstructionObject(Existing)
                         end
                         return Existing
                     end
-                    return nil, "An existing non-folder object blocks inferred path " .. tostring(Name)
+                    return nil, "An existing non-container object blocks inferred path " .. tostring(Name)
                 end
-                local NewFolder = nil
+
+                local CreateClass = DesiredClass or "Folder"
+                local Container = nil
                 local CreateSuccess, CreateError = pcall(function()
-                    NewFolder = Instance.new("Folder")
-                    NewFolder.Name = tostring(Name)
-                    NewFolder:SetAttribute("ValmReconstructed", true)
-                    NewFolder:SetAttribute("ValmLocalOnly", true)
-                    NewFolder:SetAttribute("ValmReferenceOnly", true)
-                    NewFolder.Parent = Parent
+                    Container = Instance.new(CreateClass)
+                    Container.Name = tostring(Name)
+                    Container:SetAttribute("ValmReconstructed", true)
+                    Container:SetAttribute("ValmLocalOnly", true)
+                    Container:SetAttribute("ValmReferenceOnly", true)
+                    Container:SetAttribute("ValmOriginalPath", tostring(OriginalPath or Name))
+                    Container:SetAttribute("ValmReferenceSource", tostring(SourceName or "Client-visible source"))
+                    if DesiredClass then
+                        local ContainerSource = BuildReferenceOnlyModuleSource(OriginalPath, SourceName, nil, Name)
+                        Container.Source = ContainerSource
+                        if Container.Source ~= ContainerSource then
+                            error("executor rejected inferred " .. DesiredClass .. " source")
+                        end
+                        Container:SetAttribute("ValmSourceRecovered", false)
+                        Container:SetAttribute("ValmPartialSource", false)
+                        Container:SetAttribute("ValmMatchedFunction", false)
+                        Container:SetAttribute("ValmOriginalClass", DesiredClass)
+                        Container:SetAttribute("ValmOriginalClassName", DesiredClass)
+                        Container:SetAttribute("ValmClassEvidence", "SourceClassEvidence")
+                        Container:SetAttribute("ValmReferenceEvidence", "Inferred " .. DesiredClass .. " container")
+                    else
+                        Container:SetAttribute("ValmReferenceEvidence", "Inferred folder container")
+                    end
+                    Container.Parent = Parent
                 end)
-                if not CreateSuccess or not NewFolder or NewFolder.Parent ~= Parent then
-                    if NewFolder then
+                if not CreateSuccess or not Container or Container.Parent ~= Parent then
+                    if Container then
                         pcall(function()
-                            NewFolder:Destroy()
+                            Container:Destroy()
                         end)
                     end
-                    return nil, "Could not create inferred folder " .. tostring(Name) .. ": " .. tostring(CreateError or "parenting was rejected")
+                    return nil, "Could not create inferred path container " .. tostring(Name) .. ": " .. tostring(CreateError or "parenting was rejected")
                 end
                 if CountAsReconstruction == true then
-                    CountReconstructionObject(NewFolder)
+                    CountReconstructionObject(Container)
                 end
-                return NewFolder
+                return Container
             end
 
-            local function CreateReferenceReconstruction(RootName, PathParts, SourceCode, SourceName, IsRequired)
+            local ReferenceFolderNames = {
+                modules = true,
+                packages = true,
+                services = true,
+                controllers = true,
+                managers = true,
+                handlers = true,
+                systems = true,
+                utilities = true,
+                assets = true,
+                resources = true,
+                downloads = true,
+                downloadable = true,
+                serverpackages = true,
+                serverresources = true,
+                animations = true,
+                remotes = true,
+                models = true,
+                pets = true,
+                sounds = true,
+                effects = true,
+                new = true,
+                old = true,
+                common = true,
+                shared = true,
+                client = true,
+                server = true,
+                database = true,
+                config = true
+            }
+
+            local function IsLikelyReferenceFolder(Name)
+                local Normalized = string.lower(tostring(Name or ""))
+                return Normalized:sub(-1) == "s" or ReferenceFolderNames[Normalized] == true
+            end
+
+            local function GetMatchConfidence(Score, IsMatched)
+                local NumericScore = math.max(0, tonumber(Score) or 0)
+                if not IsMatched then
+                    return "NONE", 0
+                elseif NumericScore >= 125 then
+                    return "HIGH", 96
+                elseif NumericScore >= 105 then
+                    return "HIGH", 90
+                elseif NumericScore >= 85 then
+                    return "MEDIUM", 80
+                elseif NumericScore >= 70 then
+                    return "LOW", 66
+                end
+                return "TENTATIVE", 52
+            end
+
+            local function GetPathConfidence(EvidenceSourceCount)
+                local Count = math.max(0, tonumber(EvidenceSourceCount) or 0)
+                if Count >= 3 then
+                    return "HIGH"
+                elseif Count == 2 then
+                    return "MEDIUM"
+                end
+                return "LOW"
+            end
+
+            local function CountEvidenceSources(EvidenceSources)
+                local Count = 0
+                for _ in pairs(type(EvidenceSources) == "table" and EvidenceSources or {}) do
+                    Count += 1
+                end
+                return Count
+            end
+
+            local function ApplyReferenceEvidenceMetadata(Entry)
+                if type(Entry) ~= "table" or type(Entry.Path) ~= "string" then
+                    return
+                end
+                local RootName, RelativePath = Entry.Path:match("^(ServerScriptService)%.(.+)$")
+                if not RootName then
+                    RootName, RelativePath = Entry.Path:match("^(ServerStorage)%.(.+)$")
+                end
+                if not RootName or not RelativePath then
+                    return
+                end
+                local Current = nil
+                pcall(function()
+                    local ServiceRoot = GetService(RootName)
+                    local ReconstructionRoot = ServiceRoot and ServiceRoot:FindFirstChild("VD Reconst")
+                    Current = ReconstructionRoot
+                    for _, Segment in ipairs(string.split(RelativePath, ".")) do
+                        if not Current then
+                            break
+                        end
+                        Current = Current:FindFirstChild(Segment)
+                    end
+                end)
+                if not Current then
+                    return
+                end
+                local EvidenceSourceCount = CountEvidenceSources(Entry.EvidenceSources)
+                local PathConfidence = GetPathConfidence(EvidenceSourceCount)
+                local MatchConfidence = tostring(Entry.MatchConfidence or "NONE")
+                pcall(function()
+                    Current:SetAttribute("ValmPathConfidence", PathConfidence)
+                    Current:SetAttribute("ValmPathEvidenceSources", EvidenceSourceCount)
+                    Current:SetAttribute("ValmReferenceOccurrences", tonumber(Entry.ReferenceCount) or 1)
+                    Current:SetAttribute("ValmDuplicateReferences", tonumber(Entry.DuplicateReferenceCount) or 0)
+                    Current:SetAttribute("ValmMatchConfidence", MatchConfidence)
+                    Current:SetAttribute("ValmMatchConfidenceScore", tonumber(Entry.MatchConfidenceScore) or 0)
+                    Current:SetAttribute("ValmMatchScore", tonumber(Entry.MatchScore) or 0)
+                    Current:SetAttribute("ValmMatchType", tostring(Entry.MatchType or "unmatched"))
+                    Current:SetAttribute("ValmMatchedFunctionName", tostring(Entry.MatchedFunctionName or ""))
+                    Current:SetAttribute("ValmMatchedSourceName", tostring(Entry.MatchedSourceName or ""))
+                    Current:SetAttribute("ValmRelatedFunctionCount", tonumber(Entry.RelatedFunctionCount) or 0)
+                end)
+            end
+
+            local function InferReferenceClassHint(RootName, PathParts, SourceCode, IsRequired)
+                if IsRequired == true then
+                    return "ModuleScript"
+                end
+                if type(PathParts) ~= "table" or #PathParts == 0 or type(SourceCode) ~= "string" then
+                    return nil
+                end
+
+                local ClassNames = {"LocalScript", "ModuleScript", "Script"}
+                local FinalName = tostring(PathParts[#PathParts] or "")
+                local RootNamePattern = EscapePattern(tostring(RootName or ""))
+                local DirectSuffix = ""
+                local WaitSuffix = ""
+                local FindSuffix = ""
+                for _, Segment in ipairs(PathParts) do
+                    local EscapedSegment = EscapePattern(tostring(Segment))
+                    DirectSuffix = DirectSuffix .. "%s*%.%s*" .. EscapedSegment
+                    WaitSuffix = WaitSuffix .. "%s*:%s*WaitForChild%s*%(%s*[\"']" .. EscapedSegment .. "[\"']%s*%)"
+                    FindSuffix = FindSuffix .. "%s*:%s*FindFirstChild%s*%(%s*[\"']" .. EscapedSegment .. "[\"']%s*%)"
+                end
+
+                local RootPatterns = {
+                    "game%s*:%s*GetService%s*%(%s*[\"']" .. RootNamePattern .. "[\"']%s*%)",
+                    "game%s*%.%s*" .. RootNamePattern,
+                    "%f[%w_]" .. RootNamePattern .. "%f[^%w_]"
+                }
+                local CandidatePatterns = {}
+                for _, RootPattern in ipairs(RootPatterns) do
+                    CandidatePatterns[#CandidatePatterns + 1] = RootPattern .. DirectSuffix
+                    CandidatePatterns[#CandidatePatterns + 1] = RootPattern .. WaitSuffix
+                    CandidatePatterns[#CandidatePatterns + 1] = RootPattern .. FindSuffix
+                    CandidatePatterns[#CandidatePatterns + 1] = RootPattern .. DirectSuffix .. WaitSuffix
+                    CandidatePatterns[#CandidatePatterns + 1] = RootPattern .. DirectSuffix .. FindSuffix
+                end
+
+                local function GetClassHint(Text, PrefixPattern)
+                    for _, ClassName in ipairs(ClassNames) do
+                        local QuotedClass = "[\"']" .. ClassName .. "[\"']"
+                        if PrefixPattern then
+                            if Text:find(PrefixPattern .. "%s*:%s*IsA%s*%(%s*" .. QuotedClass .. "%s*%)") then
+                                return ClassName
+                            end
+                            if Text:find(PrefixPattern .. "%s*%.%s*ClassName%s*==%s*" .. QuotedClass) then
+                                return ClassName
+                            end
+                        end
+                    end
+                    return nil
+                end
+
+                for _, CandidatePattern in ipairs(CandidatePatterns) do
+                    local Position = SourceCode:find(CandidatePattern)
+                    if Position then
+                        local Context = SourceCode:sub(Position, math.min(#SourceCode, Position + 640))
+                        local DirectClass = GetClassHint(Context, CandidatePattern)
+                        if DirectClass then
+                            return DirectClass
+                        end
+                        local RequiredPath = SourceCode:find("require%s*%(%s*" .. CandidatePattern .. "%s*%)")
+                        if RequiredPath then
+                            return "ModuleScript"
+                        end
+                    end
+
+                    for Alias, Expression in SourceCode:gmatch("local%s+([%a_][%w_]*)%s*=%s*([^\r\n;]+)") do
+                        if Expression:find(CandidatePattern) then
+                            local AliasPattern = "%f[%w_]" .. EscapePattern(Alias) .. "%f[^%w_]"
+                            local AliasClass = GetClassHint(SourceCode, AliasPattern)
+                            if AliasClass then
+                                return AliasClass
+                            end
+                            if SourceCode:find("require%s*%(%s*" .. AliasPattern .. "%s*%)") then
+                                return "ModuleScript"
+                            end
+                        end
+                    end
+                end
+
+                for Alias, ClassName in SourceCode:gmatch("local%s+([%a_][%w_]*)%s*=%s*Instance%.new%s*%(%s*[\"']([%a_][%w_]*)[\"']%s*%)") do
+                    if ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript" then
+                        local NameAssignment = "%f[%w_]" .. EscapePattern(Alias) .. "%f[^%w_]%s*%.%s*Name%s*=%s*[\"']" .. EscapePattern(FinalName) .. "[\"']"
+                        if SourceCode:find(NameAssignment) then
+                            return ClassName
+                        end
+                    end
+                end
+
+                return nil
+            end
+
+            local function CreateReferenceReconstruction(RootName, PathParts, SourceCode, SourceName, IsRequired, EvidenceType)
                 if (RootName ~= "ServerScriptService" and RootName ~= "ServerStorage") or type(PathParts) ~= "table" or #PathParts == 0 then
                     return false, "unsupported reference root or empty path"
-                end
-                if type(SourceCode) ~= "string" or IsUnavailableSource(SourceCode) then
-                    return false, "referencing source is unavailable"
-                end
-                if #SourceCode > 524288 then
-                    return false, "referencing source exceeds the reconstruction size limit"
                 end
                 local FinalName = tostring(PathParts[#PathParts] or "")
                 if FinalName == "" or #FinalName > 128 then
@@ -35482,49 +39159,122 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 end
                 for _, Segment in ipairs(PathParts) do
                     Segment = tostring(Segment or "")
-                    if Segment == "" or #Segment > 128 then
+                    if Segment == "" or #Segment > 128 or Segment:find("[^%w_%-]") then
                         return false, "invalid inferred path segment"
                     end
                 end
-                local ExtractedFunction = ExtractFunction(SourceCode, FinalName)
-                local HasModuleReturn = HasTopLevelReturn(SourceCode)
-                local IsModule = IsRequired == true or HasModuleReturn
-                local IsFolder = not IsModule and not ExtractedFunction and FinalName:sub(-1):lower() == "s"
-                if not ExtractedFunction and not IsFolder then
-                    return false, "no function named " .. FinalName .. " was found in " .. tostring(SourceName) .. "; full-source cloning was skipped"
+
+                local SourceAvailable = type(SourceCode) == "string" and not IsUnavailableSource(SourceCode) and #SourceCode <= 524288
+                local OriginalPath = RootName .. "." .. table.concat(PathParts, ".")
+                local ExtractedFunction = nil
+                local ExtractedFunctionName = nil
+                local FunctionSourceCode = nil
+                local FunctionSourceName = nil
+                local FunctionMatchScore = 0
+                local RuntimePrelude = {}
+                local RuntimeUpvalues = nil
+                local FunctionMatchType = nil
+                if SelectedReconstructionMethod == "Valm DeepDig" or SelectedReconstructionMethod == "YSS V1" then
+                    ExtractedFunction, ExtractedFunctionName, FunctionSourceCode, FunctionSourceName, FunctionMatchScore, RuntimePrelude, RuntimeUpvalues, FunctionMatchType = FindBestReferenceFunction(FinalName, SourceAvailable and SourceCode or nil, SourceName, OriginalPath)
                 end
-                local Root, RootError = GetServerReconstructionRoot("ServerScriptService")
+                local RelatedFunctionCount = 0
+                if ExtractedFunction and type(FunctionSourceCode) == "string" then
+                    ExtractedFunction, RelatedFunctionCount = BuildRelatedFunctionBundle(FunctionSourceCode, ExtractedFunction, ExtractedFunctionName, 8)
+                end
+                if not ExtractedFunction and SourceAvailable then
+                    FunctionSourceCode = SourceCode
+                    FunctionSourceName = SourceName
+                elseif not ExtractedFunction then
+                    local EvidenceSource = GetReferenceEvidenceSource(nil, SourceName)
+                    if EvidenceSource then
+                        FunctionSourceCode = EvidenceSource
+                        FunctionSourceName = SourceName
+                    end
+                end
+                local MatchConfidence, MatchConfidenceScore = GetMatchConfidence(FunctionMatchScore, ExtractedFunction ~= nil)
+                local MatchMetadata = {
+                    Matched = ExtractedFunction ~= nil,
+                    MatchScore = tonumber(FunctionMatchScore) or 0,
+                    MatchConfidence = MatchConfidence,
+                    MatchConfidenceScore = MatchConfidenceScore,
+                    MatchType = tostring(FunctionMatchType or "unmatched"),
+                    MatchedFunctionName = tostring(ExtractedFunctionName or ""),
+                    MatchedSourceName = ExtractedFunction and tostring(FunctionSourceName or SourceName or "") or "",
+                    RelatedFunctionCount = tonumber(RelatedFunctionCount) or 0
+                }
+                local IsScriptLeaf = IsRequired == true
+                    or ReferenceModuleHints[OriginalPath] == true
+                    or ReferenceClassHints[OriginalPath] ~= nil
+                    or ExtractedFunction ~= nil
+                    or not IsLikelyReferenceFolder(FinalName)
+                local IsFolder = not IsScriptLeaf
+                local Root, RootError = GetServerReconstructionRoot(RootName)
                 if not Root then
-                    return false, RootError or "VD Reconst is unavailable"
+                    return false, RootError or "VD Reconst is unavailable in " .. RootName
                 end
-                local Branch, BranchError = CreateReferenceFolder(Root, RootName, false)
-                if not Branch then
-                    return false, BranchError
-                end
-                local Parent = Branch
+                local Parent = Root
                 for Index = 1, #PathParts - 1 do
                     local Segment = tostring(PathParts[Index])
-                    local NextParent, FolderError = CreateReferenceFolder(Parent, Segment, true)
+                    local PrefixPath = RootName .. "." .. table.concat(PathParts, ".", 1, Index)
+                    local PrefixClassHint = ReferenceClassHints[PrefixPath]
+                    if PrefixClassHint ~= "Script" and PrefixClassHint ~= "LocalScript" and PrefixClassHint ~= "ModuleScript" then
+                        PrefixClassHint = ReferenceModuleHints[PrefixPath] == true and "ModuleScript" or nil
+                    end
+                    local NextParent, FolderError = CreateReferenceContainer(Parent, Segment, true, PrefixClassHint, PrefixPath, SourceName)
                     if not NextParent then
                         return false, FolderError
                     end
                     Parent = NextParent
                 end
+
                 if IsFolder then
-                    local FinalFolder, FinalFolderError = CreateReferenceFolder(Parent, FinalName, true)
+                    local FinalFolder, FinalFolderError = CreateReferenceContainer(Parent, FinalName, true, false, OriginalPath, SourceName)
                     if not FinalFolder then
                         return false, FinalFolderError
                     end
-                    return true, GetPath(FinalFolder) .. " [reference Folder]"
+                    pcall(function()
+                        FinalFolder:SetAttribute("ValmOriginalPath", OriginalPath)
+                        FinalFolder:SetAttribute("ValmOriginalService", RootName)
+                        FinalFolder:SetAttribute("ValmReferenceSource", tostring(SourceName or "Runtime reference"))
+                        FinalFolder:SetAttribute("ValmReferenceEvidence", tostring(EvidenceType or "Client-visible source"))
+                        FinalFolder:SetAttribute("ValmMatchConfidence", MatchConfidence)
+                        FinalFolder:SetAttribute("ValmMatchConfidenceScore", MatchConfidenceScore)
+                        FinalFolder:SetAttribute("ValmMatchScore", tonumber(FunctionMatchScore) or 0)
+                        FinalFolder:SetAttribute("ValmMatchType", tostring(FunctionMatchType or "unmatched"))
+                        FinalFolder:SetAttribute("ValmMatchedSourceName", ExtractedFunction and tostring(FunctionSourceName or SourceName or "") or "")
+                    end)
+                    return true, GetPath(FinalFolder) .. " [local reference Folder]", MatchMetadata
                 end
-                local ClassName = IsModule and "ModuleScript" or "Script"
-                local ReconstructedSource
-                if ClassName == "ModuleScript" then
-                    ReconstructedSource = ReferenceHeader .. "\n\nlocal module = {}\n\n" .. ExtractedFunction .. "\nmodule[" .. string.format("%q", FinalName) .. "] = " .. FinalName .. "\n\nreturn module"
-                else
-                    ReconstructedSource = ReferenceHeader .. "\n\n" .. ExtractedFunction
+
+                local ClassName = ReferenceClassHints[OriginalPath]
+                local HasExplicitClassEvidence = ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript"
+                local ClassEvidence = IsRequired == true and "RequiredModule"
+                    or HasExplicitClassEvidence and "SourceClassEvidence"
+                    or "DefaultScript"
+                if not HasExplicitClassEvidence then
+                    ClassName = (IsRequired == true or ReferenceModuleHints[OriginalPath] == true) and "ModuleScript" or "Script"
                 end
+                local HasPartialSource = type(ExtractedFunction) == "string" and ExtractedFunction:match("%S") ~= nil
+                local ReconstructedSource = BuildReferenceOnlyModuleSource(
+                    OriginalPath,
+                    FunctionSourceName or SourceName,
+                    FunctionSourceCode or SourceCode,
+                    FinalName,
+                    ExtractedFunction,
+                    RuntimePrelude
+                )
+
                 local Existing = nil
+                local ExistingSourceSnapshot = nil
+                local ExistingMatchedFunctionSnapshot = false
+                local ExistingMatchScoreSnapshot = 0
+                local ExistingFunctionNameSnapshot = ""
+                local ExistingSourceNameSnapshot = ""
+                local ExistingRelatedFunctionCountSnapshot = 0
+                local ExistingMatchTypeSnapshot = ""
+                local ExistingMatchConfidenceSnapshot = ""
+                local ExistingMatchConfidenceScoreSnapshot = 0
+                local ExistingPartialSourceSnapshot = false
                 local FindSuccess, FindError = pcall(function()
                     Existing = Parent:FindFirstChild(FinalName)
                 end)
@@ -35536,16 +39286,72 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     pcall(function()
                         IsOwnedReference = Existing:GetAttribute("ValmReferenceOnly") == true
                     end)
-                    if not IsOwnedReference or not Existing:IsA(ClassName) then
+                    if IsOwnedReference then
+                        pcall(function()
+                            ExistingSourceSnapshot = (Existing :: any).Source
+                            ExistingMatchedFunctionSnapshot = Existing:GetAttribute("ValmMatchedFunction") == true
+                            ExistingMatchScoreSnapshot = tonumber(Existing:GetAttribute("ValmMatchScore")) or 0
+                            ExistingFunctionNameSnapshot = tostring(Existing:GetAttribute("ValmMatchedFunctionName") or "")
+                            ExistingSourceNameSnapshot = tostring(Existing:GetAttribute("ValmMatchedSourceName") or Existing:GetAttribute("ValmReferenceSource") or "")
+                            ExistingRelatedFunctionCountSnapshot = tonumber(Existing:GetAttribute("ValmRelatedFunctionCount")) or 0
+                            ExistingMatchTypeSnapshot = tostring(Existing:GetAttribute("ValmMatchType") or "")
+                            ExistingMatchConfidenceSnapshot = tostring(Existing:GetAttribute("ValmMatchConfidence") or "")
+                            ExistingMatchConfidenceScoreSnapshot = tonumber(Existing:GetAttribute("ValmMatchConfidenceScore")) or 0
+                            ExistingPartialSourceSnapshot = Existing:GetAttribute("ValmPartialSource") == true
+                        end)
+                    end
+                    if IsOwnedReference and not Existing:IsA(ClassName) then
+                        local ExistingClassEvidence = nil
+                        pcall(function()
+                            ExistingClassEvidence = Existing:GetAttribute("ValmClassEvidence")
+                        end)
+                        local IsScriptClass = Existing:IsA("Script") or Existing:IsA("LocalScript") or Existing:IsA("ModuleScript")
+                        local HasPriorExplicitClassEvidence = ExistingClassEvidence == "RequiredModule" or ExistingClassEvidence == "SourceClassEvidence"
+                        if not HasExplicitClassEvidence and HasPriorExplicitClassEvidence and IsScriptClass then
+                            ClassName = Existing.ClassName
+                            ClassEvidence = tostring(ExistingClassEvidence)
+                        elseif IsScriptClass or Existing:IsA("Folder") then
+                            local Replacement, ReplacementError = CreateReferenceContainer(Parent, FinalName, false, ClassName, OriginalPath, SourceName)
+                            if not Replacement then
+                                return false, "could not safely replace an older Valm reconstruction while preserving its children: " .. tostring(ReplacementError)
+                            end
+                            Existing = Replacement
+                            IsOwnedReference = true
+                        else
+                            return false, "an existing non-script object occupies the inferred path"
+                        end
+                    end
+                    if Existing and not IsOwnedReference then
                         return false, "an existing object occupies the inferred path"
                     end
+                    local PreserveExistingRecoveredSource = ExistingMatchedFunctionSnapshot
+                        and type(ExistingSourceSnapshot) == "string"
+                        and ExistingSourceSnapshot:match("%S") ~= nil
+                        and not IsUnavailableSource(ExistingSourceSnapshot)
+                        and #ExistingSourceSnapshot > #ReconstructedSource
+                        and (ExtractedFunction == nil or ExistingMatchScoreSnapshot >= (tonumber(FunctionMatchScore) or 0))
+                    if PreserveExistingRecoveredSource then
+                        ReconstructedSource = ExistingSourceSnapshot
+                        HasPartialSource = ExistingPartialSourceSnapshot
+                        ExtractedFunction = "Preserved existing recovered function"
+                        ExtractedFunctionName = ExistingFunctionNameSnapshot ~= "" and ExistingFunctionNameSnapshot or ExtractedFunctionName
+                        FunctionSourceName = ExistingSourceNameSnapshot ~= "" and ExistingSourceNameSnapshot or FunctionSourceName
+                        RelatedFunctionCount = math.max(RelatedFunctionCount, ExistingRelatedFunctionCountSnapshot)
+                        FunctionMatchScore = math.max(tonumber(FunctionMatchScore) or 0, ExistingMatchScoreSnapshot)
+                        FunctionMatchType = ExistingMatchTypeSnapshot ~= "" and ExistingMatchTypeSnapshot or FunctionMatchType
+                        MatchConfidence = ExistingMatchConfidenceSnapshot ~= "" and ExistingMatchConfidenceSnapshot or MatchConfidence
+                        MatchConfidenceScore = math.max(tonumber(MatchConfidenceScore) or 0, ExistingMatchConfidenceScoreSnapshot)
+                        MatchMetadata.Matched = true
+                        MatchMetadata.MatchScore = FunctionMatchScore
+                        MatchMetadata.MatchConfidence = MatchConfidence
+                        MatchMetadata.MatchConfidenceScore = MatchConfidenceScore
+                        MatchMetadata.MatchType = tostring(FunctionMatchType or "preserved-existing-match")
+                        MatchMetadata.MatchedFunctionName = tostring(ExtractedFunctionName or "")
+                        MatchMetadata.MatchedSourceName = tostring(FunctionSourceName or SourceName or "")
+                        MatchMetadata.RelatedFunctionCount = RelatedFunctionCount
+                    end
+                    if Existing then
                     local UpdateSuccess, UpdateError = pcall(function()
-                        if ClassName == "Script" then
-                            Existing.Disabled = true
-                            if Existing.Disabled ~= true then
-                                error("could not disable inferred Script")
-                            end
-                        end
                         Existing.Source = ReconstructedSource
                         if Existing.Source ~= ReconstructedSource then
                             error("executor rejected inferred source")
@@ -35553,27 +39359,36 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         Existing:SetAttribute("ValmReconstructed", true)
                         Existing:SetAttribute("ValmLocalOnly", true)
                         Existing:SetAttribute("ValmReferenceOnly", true)
-                        Existing:SetAttribute("ValmSourceRecovered", true)
-                        Existing:SetAttribute("ValmOriginalPath", RootName .. "." .. table.concat(PathParts, "."))
+                        Existing:SetAttribute("ValmSourceRecovered", false)
+                        Existing:SetAttribute("ValmPartialSource", HasPartialSource)
+                        Existing:SetAttribute("ValmMatchedFunction", ExtractedFunction ~= nil)
+                        Existing:SetAttribute("ValmMatchConfidence", MatchConfidence)
+                        Existing:SetAttribute("ValmMatchConfidenceScore", MatchConfidenceScore)
+                        Existing:SetAttribute("ValmMatchScore", tonumber(FunctionMatchScore) or 0)
+                        Existing:SetAttribute("ValmMatchType", tostring(FunctionMatchType or "unmatched"))
+                        Existing:SetAttribute("ValmMatchedFunctionName", tostring(ExtractedFunctionName or ""))
+                        Existing:SetAttribute("ValmMatchedSourceName", ExtractedFunction and tostring(FunctionSourceName or SourceName or "") or "")
+                        Existing:SetAttribute("ValmRelatedFunctionCount", tonumber(RelatedFunctionCount) or 0)
+                        Existing:SetAttribute("ValmOriginalPath", OriginalPath)
+                        Existing:SetAttribute("ValmOriginalService", RootName)
                         Existing:SetAttribute("ValmOriginalClass", ClassName)
-                        Existing:SetAttribute("ValmReferenceSource", SourceName)
+                        Existing:SetAttribute("ValmOriginalClassName", ClassName)
+                        Existing:SetAttribute("ValmClassEvidence", ClassEvidence)
+                        Existing:SetAttribute("ValmReferenceSource", tostring(SourceName or "Runtime reference"))
+                        Existing:SetAttribute("ValmReferenceEvidence", tostring(EvidenceType or "Client-visible source"))
                     end)
                     if not UpdateSuccess then
                         return false, tostring(UpdateError)
                     end
                     CountReconstructionObject(Existing)
-                    return true, GetPath(Existing) .. " [updated reference " .. ClassName .. "]"
+                    return true, GetPath(Existing) .. (ExtractedFunction and (" [matched reference " .. ClassName .. "]") or (" [reference-only " .. ClassName .. "]")), MatchMetadata
+                    end
                 end
+
                 local Reconstructed = nil
                 local CreateSuccess, CreateError = pcall(function()
                     Reconstructed = Instance.new(ClassName)
                     Reconstructed.Name = FinalName
-                    if ClassName == "Script" then
-                        Reconstructed.Disabled = true
-                        if Reconstructed.Disabled ~= true then
-                            error("could not disable inferred Script before source assignment")
-                        end
-                    end
                     Reconstructed.Source = ReconstructedSource
                     if Reconstructed.Source ~= ReconstructedSource then
                         error("executor rejected inferred source")
@@ -35581,19 +39396,26 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     Reconstructed:SetAttribute("ValmReconstructed", true)
                     Reconstructed:SetAttribute("ValmLocalOnly", true)
                     Reconstructed:SetAttribute("ValmReferenceOnly", true)
-                    Reconstructed:SetAttribute("ValmSourceRecovered", true)
-                    Reconstructed:SetAttribute("ValmOriginalPath", RootName .. "." .. table.concat(PathParts, "."))
+                    Reconstructed:SetAttribute("ValmSourceRecovered", false)
+                    Reconstructed:SetAttribute("ValmPartialSource", HasPartialSource)
+                    Reconstructed:SetAttribute("ValmMatchedFunction", ExtractedFunction ~= nil)
+                    Reconstructed:SetAttribute("ValmMatchConfidence", MatchConfidence)
+                    Reconstructed:SetAttribute("ValmMatchConfidenceScore", MatchConfidenceScore)
+                    Reconstructed:SetAttribute("ValmMatchScore", tonumber(FunctionMatchScore) or 0)
+                    Reconstructed:SetAttribute("ValmMatchType", tostring(FunctionMatchType or "unmatched"))
+                    Reconstructed:SetAttribute("ValmMatchedFunctionName", tostring(ExtractedFunctionName or ""))
+                    Reconstructed:SetAttribute("ValmMatchedSourceName", ExtractedFunction and tostring(FunctionSourceName or SourceName or "") or "")
+                    Reconstructed:SetAttribute("ValmRelatedFunctionCount", tonumber(RelatedFunctionCount) or 0)
+                    Reconstructed:SetAttribute("ValmOriginalPath", OriginalPath)
+                    Reconstructed:SetAttribute("ValmOriginalService", RootName)
                     Reconstructed:SetAttribute("ValmOriginalClass", ClassName)
-                    Reconstructed:SetAttribute("ValmReferenceSource", SourceName)
+                    Reconstructed:SetAttribute("ValmOriginalClassName", ClassName)
+                    Reconstructed:SetAttribute("ValmClassEvidence", ClassEvidence)
+                    Reconstructed:SetAttribute("ValmReferenceSource", tostring(SourceName or "Runtime reference"))
+                    Reconstructed:SetAttribute("ValmReferenceEvidence", tostring(EvidenceType or "Client-visible source"))
                     Reconstructed.Parent = Parent
                     if Reconstructed.Parent ~= Parent then
                         error("executor rejected inferred script parenting")
-                    end
-                    if ClassName == "Script" then
-                        Reconstructed.Disabled = true
-                        if Reconstructed.Disabled ~= true then
-                            error("inferred Script did not remain disabled")
-                        end
                     end
                 end)
                 if not CreateSuccess or not Reconstructed then
@@ -35605,37 +39427,127 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     return false, tostring(CreateError or "could not create inferred script")
                 end
                 CountReconstructionObject(Reconstructed)
-                return true, GetPath(Reconstructed) .. " [reference " .. ClassName .. "]"
+                return true, GetPath(Reconstructed) .. (ExtractedFunction and (" [matched reference " .. ClassName .. "]") or (" [reference-only " .. ClassName .. "]")), MatchMetadata
             end
 
-            local function AddReference(RootName, PathParts, SourceName, SourceCode, IsRequired)
+            local function AddReference(RootName, PathParts, SourceName, SourceCode, IsRequired, EvidenceType)
                 if type(PathParts) ~= "table" or #PathParts == 0 then
                     return
                 end
                 local CleanParts = {}
                 for _, Segment in ipairs(PathParts) do
                     Segment = tostring(Segment or "")
-                    if Segment == "" then
+                    if Segment == "" or #Segment > 128 or Segment:find("[^%w_%-]") then
                         return
                     end
                     CleanParts[#CleanParts + 1] = Segment
                 end
                 local PathString = RootName .. "." .. table.concat(CleanParts, ".")
                 local Key = RootName .. "\0" .. table.concat(CleanParts, "\0")
-                if FoundSeen[Key] then
+                local ClassHint = InferReferenceClassHint(RootName, CleanParts, SourceCode, IsRequired)
+                if ClassHint then
+                    ReferenceClassHints[PathString] = ClassHint
+                    if ClassHint == "ModuleScript" then
+                        ReferenceModuleHints[PathString] = true
+                    end
+                end
+                if IsRequired == true then
+                    ReferenceModuleHints[PathString] = true
+                    ReferenceClassHints[PathString] = "ModuleScript"
+                end
+                local ExistingEntry = FoundSeen[Key]
+                if ExistingEntry then
+                    ExistingEntry.ReferenceCount = (ExistingEntry.ReferenceCount or 1) + 1
+                    ExistingEntry.DuplicateReferenceCount = (ExistingEntry.DuplicateReferenceCount or 0) + 1
+                    ExistingEntry.Evidence = ExistingEntry.Evidence or {}
+                    ExistingEntry.Evidence[tostring(EvidenceType or "Client-visible source")] = true
+                    ExistingEntry.EvidenceSources = ExistingEntry.EvidenceSources or {}
+                    ExistingEntry.EvidenceSources[tostring(SourceName or "Runtime reference")] = true
+                    if type(SourceCode) == "string" or IsRequired == true then
+                        local UpgradeSuccess, UpgradeResult, UpgradeMetadata = CreateReferenceReconstruction(RootName, CleanParts, SourceCode, SourceName, IsRequired, EvidenceType)
+                        if UpgradeSuccess then
+                            ExistingEntry.Created = true
+                            ExistingEntry.Result = tostring(UpgradeResult or ExistingEntry.Result)
+                            if type(UpgradeMetadata) == "table" then
+                                local CandidateMatchSource = tostring(UpgradeMetadata.MatchedSourceName or "")
+                                if UpgradeMetadata.Matched == true and CandidateMatchSource ~= "" then
+                                    ExistingEntry.EvidenceSources[CandidateMatchSource] = true
+                                end
+                                if (tonumber(UpgradeMetadata.RelatedFunctionCount) or 0) > (tonumber(ExistingEntry.RelatedFunctionCount) or 0) then
+                                    ExistingEntry.RelatedFunctionCount = tonumber(UpgradeMetadata.RelatedFunctionCount) or 0
+                                end
+                                if (tonumber(UpgradeMetadata.MatchScore) or 0) > (tonumber(ExistingEntry.MatchScore) or 0) then
+                                    ExistingEntry.MatchScore = tonumber(UpgradeMetadata.MatchScore) or 0
+                                    ExistingEntry.MatchConfidence = tostring(UpgradeMetadata.MatchConfidence or "NONE")
+                                    ExistingEntry.MatchConfidenceScore = tonumber(UpgradeMetadata.MatchConfidenceScore) or 0
+                                    ExistingEntry.MatchType = tostring(UpgradeMetadata.MatchType or "unmatched")
+                                    ExistingEntry.MatchedFunctionName = tostring(UpgradeMetadata.MatchedFunctionName or "")
+                                    ExistingEntry.MatchedSourceName = CandidateMatchSource
+                                    ExistingEntry.FunctionMatched = UpgradeMetadata.Matched == true
+                                end
+                            end
+                        end
+                    end
+                    ApplyReferenceEvidenceMetadata(ExistingEntry)
                     return
                 end
-                FoundSeen[Key] = true
-                local Created, Result = CreateReferenceReconstruction(RootName, CleanParts, SourceCode, SourceName, IsRequired)
-                FoundPaths[#FoundPaths + 1] = {
+                local Created, Result, Metadata = CreateReferenceReconstruction(RootName, CleanParts, SourceCode, SourceName, IsRequired, EvidenceType)
+                local Entry = {
                     Path = PathString,
-                    SourceName = SourceName,
+                    SourceName = tostring(SourceName or "Runtime reference"),
                     Created = Created == true,
-                    Result = tostring(Result or "not created")
+                    Result = tostring(Result or "not created"),
+                    ReferenceCount = 1,
+                    DuplicateReferenceCount = 0,
+                    Evidence = {[tostring(EvidenceType or "Client-visible source")] = true},
+                    EvidenceSources = {[tostring(SourceName or "Runtime reference")] = true},
+                    MatchScore = type(Metadata) == "table" and tonumber(Metadata.MatchScore) or 0,
+                    RelatedFunctionCount = type(Metadata) == "table" and tonumber(Metadata.RelatedFunctionCount) or 0,
+                    MatchConfidence = type(Metadata) == "table" and tostring(Metadata.MatchConfidence or "NONE") or "NONE",
+                    MatchConfidenceScore = type(Metadata) == "table" and tonumber(Metadata.MatchConfidenceScore) or 0,
+                    MatchType = type(Metadata) == "table" and tostring(Metadata.MatchType or "unmatched") or "unmatched",
+                    MatchedFunctionName = type(Metadata) == "table" and tostring(Metadata.MatchedFunctionName or "") or "",
+                    MatchedSourceName = type(Metadata) == "table" and tostring(Metadata.MatchedSourceName or "") or "",
+                    FunctionMatched = type(Metadata) == "table" and Metadata.Matched == true or false
                 }
+                if Entry.MatchedSourceName ~= "" then
+                    Entry.EvidenceSources[Entry.MatchedSourceName] = true
+                end
+                FoundSeen[Key] = Entry
+                FoundPaths[#FoundPaths + 1] = Entry
+                ApplyReferenceEvidenceMetadata(Entry)
             end
 
-            local function ScanSource(Source, SourceName)
+            local function IsExactRequiredReference(SourceCode, RootName, PathValue, AliasName)
+                if type(SourceCode) ~= "string" or type(PathValue) ~= "string" or PathValue == "" then
+                    return false
+                end
+                local PathPattern = ""
+                local SegmentCount = 0
+                for Segment in PathValue:gmatch("[%w_%-]+") do
+                    PathPattern = PathPattern .. "%s*%.%s*" .. EscapePattern(Segment)
+                    SegmentCount = SegmentCount + 1
+                end
+                if SegmentCount == 0 then
+                    return false
+                end
+                local PrefixPatterns = {}
+                if type(AliasName) == "string" and AliasName ~= "" then
+                    PrefixPatterns[#PrefixPatterns + 1] = EscapePattern(AliasName)
+                end
+                PrefixPatterns[#PrefixPatterns + 1] = EscapePattern(RootName)
+                PrefixPatterns[#PrefixPatterns + 1] = "game%s*%.%s*" .. EscapePattern(RootName)
+                PrefixPatterns[#PrefixPatterns + 1] = "game%s*:%s*GetService%s*%(%s*[\"']" .. EscapePattern(RootName) .. "[\"']%s*%)"
+                for _, PrefixPattern in ipairs(PrefixPatterns) do
+                    local RequirePattern = "require%s*%(%s*" .. PrefixPattern .. PathPattern .. "%s*%)"
+                    if SourceCode:find(RequirePattern) then
+                        return true
+                    end
+                end
+                return false
+            end
+
+            local function ScanSource(Source, SourceName, EvidenceType)
                 local function SkipSpace(Position)
                     while Position <= #Source and Source:sub(Position, Position):match("%s") do
                         Position = Position + 1
@@ -35677,8 +39589,15 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                     return Prefix:match("require%s*%(%s*$") ~= nil
                 end
 
-                local function ReadChain(Position, RootName, IsRequired)
+                local function ReadChain(Position, RootName, IsRequired, PrefixParts)
                     local Parts = {}
+                    local InitialCount = 0
+                    if type(PrefixParts) == "table" then
+                        for _, Segment in ipairs(PrefixParts) do
+                            Parts[#Parts + 1] = Segment
+                            InitialCount = InitialCount + 1
+                        end
+                    end
                     local Depth = 0
                     while Depth < 24 do
                         Position = SkipSpace(Position)
@@ -35727,8 +39646,8 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                             break
                         end
                     end
-                    if #Parts > 0 then
-                        AddReference(RootName, Parts, SourceName, Source, IsRequired)
+                    if #Parts > InitialCount then
+                        AddReference(RootName, Parts, SourceName, Source, IsRequired, EvidenceType)
                     end
                 end
 
@@ -35765,7 +39684,128 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         AliasRoots[Alias] = Entry.Root
                     end
                 end
+                local ChainAliases = {}
                 for Alias, RootName in pairs(AliasRoots) do
+                    ChainAliases[Alias] = {Root = RootName, Parts = {}}
+                end
+
+                local function RegisterRootChainAlias(NewAlias, RootName, PathValue)
+                    local ExistingAlias = ChainAliases[NewAlias]
+                    if ExistingAlias and (ExistingAlias.Root ~= RootName or #ExistingAlias.Parts > 0) then
+                        return false
+                    end
+                    local NewParts = {}
+                    for Segment in tostring(PathValue or ""):gmatch("[^%.]+") do
+                        NewParts[#NewParts + 1] = Segment
+                        if #NewParts > 24 then
+                            return false
+                        end
+                    end
+                    if #NewParts == 0 then
+                        return false
+                    end
+                    ChainAliases[NewAlias] = {Root = RootName, Parts = NewParts}
+                    AddReference(RootName, NewParts, SourceName, Source, false, EvidenceType)
+                    return true
+                end
+
+                local DirectRootAliasPatterns = {
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerStorage"%s*%)%.([%w_%.]+)', Root = "ServerStorage"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerStorage'%s*%)%.([%w_%.]+)", Root = "ServerStorage"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerScriptService"%s*%)%.([%w_%.]+)', Root = "ServerScriptService"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerScriptService'%s*%)%.([%w_%.]+)", Root = "ServerScriptService"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game%.ServerStorage%.([%w_%.]+)', Root = "ServerStorage"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game%.ServerScriptService%.([%w_%.]+)', Root = "ServerScriptService"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerStorage"%s*%):WaitForChild%(%s*"([%w_]+)"%s*%)', Root = "ServerStorage"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerStorage'%s*%):WaitForChild%(%s*'([%w_]+)'%s*%)", Root = "ServerStorage"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerScriptService"%s*%):WaitForChild%(%s*"([%w_]+)"%s*%)', Root = "ServerScriptService"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerScriptService'%s*%):WaitForChild%(%s*'([%w_]+)'%s*%)", Root = "ServerScriptService"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerStorage"%s*%):FindFirstChild%(%s*"([%w_]+)"%s*%)', Root = "ServerStorage"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerStorage'%s*%):FindFirstChild%(%s*'([%w_]+)'%s*%)", Root = "ServerStorage"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerScriptService"%s*%):FindFirstChild%(%s*"([%w_]+)"%s*%)', Root = "ServerScriptService"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerScriptService'%s*%):FindFirstChild%(%s*'([%w_]+)'%s*%)", Root = "ServerScriptService"}
+                }
+                for _, Entry in ipairs(DirectRootAliasPatterns) do
+                    for NewAlias, PathValue in string.gmatch(Source, Entry.Pattern) do
+                        RegisterRootChainAlias(NewAlias, Entry.Root, PathValue)
+                    end
+                end
+
+                local function RegisterChainAlias(NewAlias, AliasInfo, PathValue)
+                    if ChainAliases[NewAlias] then
+                        return false
+                    end
+                    local NewParts = {}
+                    for _, Segment in ipairs(AliasInfo.Parts) do
+                        NewParts[#NewParts + 1] = Segment
+                    end
+                    for Segment in tostring(PathValue or ""):gmatch("[^%.]+") do
+                        NewParts[#NewParts + 1] = Segment
+                        if #NewParts > 24 then
+                            return false
+                        end
+                    end
+                    if #NewParts == 0 then
+                        return false
+                    end
+                    ChainAliases[NewAlias] = {Root = AliasInfo.Root, Parts = NewParts}
+                    AddReference(AliasInfo.Root, NewParts, SourceName, Source, false, EvidenceType)
+                    return true
+                end
+
+                for Pass = 1, 8 do
+                    local AddedAlias = false
+                    for Alias, AliasInfo in pairs(ChainAliases) do
+                        local AliasPattern = EscapePattern(Alias)
+                        local DotPattern = "local%s+([%w_]+)%s*=%s*" .. AliasPattern .. "%.([%w_%.]+)"
+                        for NewAlias, PathValue in string.gmatch(Source, DotPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                        local DoubleBracketPattern = 'local%s+([%w_]+)%s*=%s*' .. AliasPattern .. '%[%s*"([%w_%.]+)"%s*%]'
+                        for NewAlias, PathValue in string.gmatch(Source, DoubleBracketPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                        local SingleBracketPattern = "local%s+([%w_]+)%s*=%s*" .. AliasPattern .. "%[%s*'([%w_%.]+)'%s*%]"
+                        for NewAlias, PathValue in string.gmatch(Source, SingleBracketPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                        local DoubleWaitPattern = 'local%s+([%w_]+)%s*=%s*' .. AliasPattern .. ':WaitForChild%s*%(%s*"([%w_]+)"%s*%)'
+                        for NewAlias, PathValue in string.gmatch(Source, DoubleWaitPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                        local SingleWaitPattern = "local%s+([%w_]+)%s*=%s*" .. AliasPattern .. ":WaitForChild%s*%(%s*'([%w_]+)'%s*%)"
+                        for NewAlias, PathValue in string.gmatch(Source, SingleWaitPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                        local DoubleFindPattern = 'local%s+([%w_]+)%s*=%s*' .. AliasPattern .. ':FindFirstChild%s*%(%s*"([%w_]+)"%s*%)'
+                        for NewAlias, PathValue in string.gmatch(Source, DoubleFindPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                        local SingleFindPattern = "local%s+([%w_]+)%s*=%s*" .. AliasPattern .. ":FindFirstChild%s*%(%s*'([%w_]+)'%s*%)"
+                        for NewAlias, PathValue in string.gmatch(Source, SingleFindPattern) do
+                            if RegisterChainAlias(NewAlias, AliasInfo, PathValue) then
+                                AddedAlias = true
+                            end
+                        end
+                    end
+                    if not AddedAlias then
+                        break
+                    end
+                end
+
+                for Alias, AliasInfo in pairs(ChainAliases) do
                     local SearchPosition = 1
                     while SearchPosition <= #Source do
                         local AliasStart, AliasEnd = Source:find(Alias, SearchPosition, true)
@@ -35774,8 +39814,8 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         end
                         local Before = AliasStart > 1 and Source:sub(AliasStart - 1, AliasStart - 1) or ""
                         local After = Source:sub(AliasEnd + 1, AliasEnd + 1)
-                        if not Before:match("[%w_]") and not After:match("[%w_]") then
-                            ReadChain(AliasEnd + 1, RootName, IsRequireContext(AliasStart))
+                        if not Before:match("[%w_]") and not After:match("[%w_]") and (After == "." or After == ":" or After == "[") then
+                            ReadChain(AliasEnd + 1, AliasInfo.Root, IsRequireContext(AliasStart), AliasInfo.Parts)
                         end
                         SearchPosition = AliasEnd + 1
                     end
@@ -35783,28 +39823,548 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
                 for Path in string.gmatch(Source, "ServerStorage%.([%w_%.]+)") do
                     local Parts = string.split(Path, ".")
-                    AddReference("ServerStorage", Parts, SourceName, Source, Source:find("require%s*%(%s*ServerStorage%.") ~= nil)
+                    local IsRequired = IsExactRequiredReference(Source, "ServerStorage", Path)
+                    AddReference("ServerStorage", Parts, SourceName, Source, IsRequired, EvidenceType)
                 end
                 for Path in string.gmatch(Source, "ServerScriptService%.([%w_%.]+)") do
                     local Parts = string.split(Path, ".")
-                    AddReference("ServerScriptService", Parts, SourceName, Source, Source:find("require%s*%(%s*ServerScriptService%.") ~= nil)
+                    local IsRequired = IsExactRequiredReference(Source, "ServerScriptService", Path)
+                    AddReference("ServerScriptService", Parts, SourceName, Source, IsRequired, EvidenceType)
                 end
+            end
+
+            local function ScanSourceYSS(Source, SourceName, EvidenceType)
+                if type(Source) ~= "string" or Source == "" or #Source > 524288 then
+                    return
+                end
+
+                local AliasRoots = {}
+                local AliasPatterns = {
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerStorage"%s*%)', Root = "ServerStorage"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerStorage'%s*%)", Root = "ServerStorage"},
+                    {Pattern = 'local%s+([%w_]+)%s*=%s*game:GetService%(%s*"ServerScriptService"%s*%)', Root = "ServerScriptService"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game:GetService%(%s*'ServerScriptService'%s*%)", Root = "ServerScriptService"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game%.ServerStorage", Root = "ServerStorage"},
+                    {Pattern = "local%s+([%w_]+)%s*=%s*game%.ServerScriptService", Root = "ServerScriptService"}
+                }
+
+                for _, Entry in ipairs(AliasPatterns) do
+                    for Alias in Source:gmatch(Entry.Pattern) do
+                        AliasRoots[Alias] = Entry.Root
+                    end
+                end
+
+                local function AddYSSPath(RootName, PathValue, AliasName)
+                    if type(PathValue) ~= "string" or PathValue == "" then
+                        return
+                    end
+                    local Parts = {}
+                    for Segment in PathValue:gmatch("[%w_%-]+") do
+                        Parts[#Parts + 1] = Segment
+                        if #Parts >= 24 then
+                            break
+                        end
+                    end
+                    if #Parts > 0 then
+                        local IsRequired = IsExactRequiredReference(Source, RootName, PathValue, AliasName)
+                        AddReference(RootName, Parts, SourceName, Source, IsRequired, EvidenceType or "YSS V1 static reference")
+                    end
+                end
+
+                for Pass = 1, 8 do
+                    local NewAliases = {}
+                    for Alias, RootName in pairs(AliasRoots) do
+                        local AliasPattern = EscapePattern(Alias)
+                        local Pattern = "local%s+([%w_]+)%s*=%s*" .. AliasPattern .. "%.([%w_%.]+)"
+                        for NewAlias, PathValue in Source:gmatch(Pattern) do
+                            if not AliasRoots[NewAlias] and not NewAliases[NewAlias] then
+                                NewAliases[NewAlias] = RootName
+                                AddYSSPath(RootName, PathValue, Alias)
+                            end
+                        end
+                    end
+                    local AddedAliases = false
+                    for Alias, RootName in pairs(NewAliases) do
+                        AliasRoots[Alias] = RootName
+                        AddedAliases = true
+                    end
+                    if not AddedAliases then
+                        break
+                    end
+                end
+
+                for Alias, RootName in pairs(AliasRoots) do
+                    local Pattern = EscapePattern(Alias) .. "%.([%w_%.]+)"
+                    for PathValue in Source:gmatch(Pattern) do
+                        AddYSSPath(RootName, PathValue, Alias)
+                    end
+                end
+
+                for PathValue in Source:gmatch('game:GetService%(%s*["\']ServerStorage["\']%s*%)%.([%w_%.]+)') do
+                    AddYSSPath("ServerStorage", PathValue)
+                end
+                for PathValue in Source:gmatch('game:GetService%(%s*["\']ServerScriptService["\']%s*%)%.([%w_%.]+)') do
+                    AddYSSPath("ServerScriptService", PathValue)
+                end
+                for PathValue in Source:gmatch("ServerStorage%.([%w_%.]+)") do
+                    AddYSSPath("ServerStorage", PathValue)
+                end
+                for PathValue in Source:gmatch("ServerScriptService%.([%w_%.]+)") do
+                    AddYSSPath("ServerScriptService", PathValue)
+                end
+            end
+
+            local function ScanSelectedSource(Source, SourceName, EvidenceType)
+                if SelectedReconstructionMethod == "YSS V1" then
+                    return ScanSourceYSS(Source, SourceName, EvidenceType or "YSS V1 static reference")
+                end
+                return ScanSource(Source, SourceName, EvidenceType)
+            end
+
+            local function ScanRuntimeReferenceText(TextValue, SourceName, EvidenceType)
+                if type(TextValue) ~= "string" or TextValue == "" or #TextValue > 524288 then
+                    return
+                end
+                if not TextValue:find("ServerScriptService", 1, true) and not TextValue:find("ServerStorage", 1, true) then
+                    return
+                end
+                ScanSource(TextValue, SourceName, EvidenceType)
+                for PathValue in TextValue:gmatch('ServerScriptService%.([%w_%.]+)') do
+                    local Parts = string.split(PathValue, ".")
+                    AddReference("ServerScriptService", Parts, SourceName, nil, false, EvidenceType)
+                end
+                for PathValue in TextValue:gmatch('ServerStorage%.([%w_%.]+)') do
+                    local Parts = string.split(PathValue, ".")
+                    AddReference("ServerStorage", Parts, SourceName, nil, false, EvidenceType)
+                end
+            end
+
+            local function GetFunctionUpvalues(FunctionObject)
+                local DebugLibrary = GetGlobal("debug") or debug
+                local DebugGetUpvalues = type(DebugLibrary) == "table" and DebugLibrary.getupvalues or nil
+                local CustomGetUpvalues = GetGlobal("getupvalues") or GetGlobal("getupvals")
+                local SingleGetUpvalue = type(DebugLibrary) == "table" and DebugLibrary.getupvalue or nil
+                if type(DebugGetUpvalues) == "function" then
+                    local Success, Values = pcall(DebugGetUpvalues, FunctionObject)
+                    if Success and type(Values) == "table" then
+                        return Values
+                    end
+                end
+                if type(CustomGetUpvalues) == "function" then
+                    local Success, Values = pcall(CustomGetUpvalues, FunctionObject)
+                    if Success and type(Values) == "table" then
+                        return Values
+                    end
+                end
+                if type(SingleGetUpvalue) ~= "function" then
+                    SingleGetUpvalue = GetGlobal("getupvalue")
+                end
+                if type(SingleGetUpvalue) ~= "function" then
+                    return nil
+                end
+                local Values = {}
+                for Index = 1, 80 do
+                    local Success, Name, Value = pcall(SingleGetUpvalue, FunctionObject, Index)
+                    if not Success or Name == nil then
+                        break
+                    end
+                    Values[Index] = Value
+                end
+                return Values
+            end
+
+            local function GetRuntimeFunctionInfo(FunctionObject)
+                local DebugLibrary = GetGlobal("debug") or debug
+                local GetInfo = type(DebugLibrary) == "table" and DebugLibrary.getinfo or nil
+                if type(GetInfo) ~= "function" then
+                    return nil
+                end
+                local Success, Info = pcall(GetInfo, FunctionObject)
+                if Success and type(Info) == "table" then
+                    return Info
+                end
+                return nil
+            end
+
+            local function IsClientLoadedFunction(Info)
+                if type(Info) ~= "table" then
+                    return false
+                end
+                local SourceName = tostring(Info.source or Info.short_src or "")
+                if SourceName == "" then
+                    return false
+                end
+                local LowerSource = string.lower(SourceName)
+                if LowerSource:find("serverscriptservice", 1, true) or LowerSource:find("serverstorage", 1, true) then
+                    return false
+                end
+                if Info.what and tostring(Info.what) ~= "Lua" and tostring(Info.what) ~= "main" then
+                    return false
+                end
+                local ClientMarkers = {
+                    "replicatedstorage",
+                    "replicatedfirst",
+                    "workspace",
+                    "startergui",
+                    "starterplayer",
+                    "playergui",
+                    "playerscripts",
+                    "player_module",
+                    "players.",
+                    "localplayer"
+                }
+                for _, Marker in ipairs(ClientMarkers) do
+                    if LowerSource:find(Marker, 1, true) then
+                        return true
+                    end
+                end
+                return false
+            end
+
+            local function GetFunctionUpvalueSummary(FunctionObject)
+                local DebugLibrary = GetGlobal("debug") or debug
+                local GetUpvalue = type(DebugLibrary) == "table" and DebugLibrary.getupvalue or nil
+                if type(GetUpvalue) ~= "function" then
+                    GetUpvalue = GetGlobal("getupvalue")
+                end
+                if type(GetUpvalue) ~= "function" then
+                    return "unavailable"
+                end
+                local Names = {}
+                for Index = 1, 40 do
+                    local Success, Name, Value = pcall(GetUpvalue, FunctionObject, Index)
+                    if not Success or Name == nil then
+                        break
+                    end
+                    local ValueType = typeof(Value)
+                    if ValueType == "Instance" then
+                        local InstanceName = ""
+                        pcall(function() InstanceName = Value.Name end)
+                        Names[#Names + 1] = tostring(Name) .. " (" .. tostring(InstanceName ~= "" and InstanceName or "Instance") .. ")"
+                    else
+                        Names[#Names + 1] = tostring(Name) .. " (" .. tostring(ValueType) .. ")"
+                    end
+                end
+                return #Names > 0 and table.concat(Names, ", ") or "none"
+            end
+
+            local function GetFunctionUpvaluePrelude(FunctionObject, FunctionSource)
+                local DebugLibrary = GetGlobal("debug") or debug
+                local GetUpvalue = type(DebugLibrary) == "table" and DebugLibrary.getupvalue or nil
+                if type(GetUpvalue) ~= "function" then
+                    GetUpvalue = GetGlobal("getupvalue")
+                end
+                if type(GetUpvalue) ~= "function" then
+                    return {}
+                end
+                local KnownServices = {
+                    RunService = true,
+                    ServerStorage = true,
+                    ServerScriptService = true,
+                    ReplicatedStorage = true,
+                    ReplicatedFirst = true,
+                    Workspace = true,
+                    Players = true,
+                    HttpService = true,
+                    CollectionService = true,
+                    TweenService = true,
+                    MarketplaceService = true,
+                    UserInputService = true,
+                    GuiService = true,
+                    TextService = true,
+                    Lighting = true,
+                    SoundService = true,
+                    Teams = true,
+                    Chat = true,
+                    StarterGui = true,
+                    StarterPlayer = true,
+                    StarterPack = true
+                }
+                local Prelude = {}
+                local Seen = {}
+                local SourceText = tostring(FunctionSource or "")
+                for Index = 1, 40 do
+                    local Success, UpvalueName, Value = pcall(GetUpvalue, FunctionObject, Index)
+                    if not Success or UpvalueName == nil then
+                        break
+                    end
+                    local Name = tostring(UpvalueName)
+                    if Name:match("^[%a_][%w_]*$") and not Seen[Name] and SourceText:match("%f[%w_]" .. Name .. "%f[^%w_]") then
+                        local ValueType = typeof(Value)
+                        if ValueType == "Instance" then
+                            local ServiceName = ""
+                            local Parent = nil
+                            pcall(function()
+                                ServiceName = tostring(Value.Name)
+                                Parent = Value.Parent
+                            end)
+                            if KnownServices[ServiceName] and Parent == game then
+                                Prelude[#Prelude + 1] = "local " .. Name .. " = game:GetService(" .. string.format("%q", ServiceName) .. ")"
+                                Seen[Name] = true
+                            end
+                        end
+                    end
+                end
+                return Prelude
+            end
+
+            local function GetFunctionDecompiler()
+                local Decompiler = type(env) == "table" and env.decompile or nil
+                if type(Decompiler) ~= "function" then
+                    Decompiler = type(env) == "table" and env.nativeDecompile or nil
+                end
+                if type(Decompiler) ~= "function" then
+                    Decompiler = DecompileN or GetGlobal("decompile")
+                end
+                return type(Decompiler) == "function" and Decompiler or nil
+            end
+
+            local function AddRuntimeFunctionSource(FunctionObject, Info, FunctionName, UpvalueSummary)
+                if #ReadableSourceRecords >= 3000 or ReadableSourceByteCount >= 48 * 1024 * 1024 then
+                    return false
+                end
+                local Decompiler = GetFunctionDecompiler()
+                if not Decompiler then
+                    return false
+                end
+                local Success, DecompiledSource, Detail = pcall(Decompiler, FunctionObject)
+                if not Success or not IsValidDecompile(DecompiledSource) then
+                    return false
+                end
+                if type(DecompiledSource) ~= "string" or #DecompiledSource > 524288 then
+                    return false
+                end
+                local DebugSource = tostring(Info.source or Info.short_src or "client-loaded function")
+                local DebugLine = tostring(tonumber(Info.linedefined) or 0)
+                local RecordName = "Runtime function " .. tostring(FunctionName) .. " | " .. DebugSource .. ":" .. DebugLine .. " | Upvalues: " .. tostring(UpvalueSummary)
+                local RuntimeFunctionNames = GetDeclaredFunctionNames(DecompiledSource)
+                local RuntimeNameSeen = false
+                for _, ExistingName in ipairs(RuntimeFunctionNames) do
+                    if ExistingName == tostring(FunctionName) then
+                        RuntimeNameSeen = true
+                        break
+                    end
+                end
+                if not RuntimeNameSeen and tostring(FunctionName):match("^[%a_][%w_]*$") then
+                    RuntimeFunctionNames[#RuntimeFunctionNames + 1] = tostring(FunctionName)
+                end
+                ReadableSourceRecords[#ReadableSourceRecords + 1] = {
+                    Source = DecompiledSource,
+                    SourceName = RecordName,
+                    FunctionNames = RuntimeFunctionNames,
+                    RuntimeFunction = true,
+                    RuntimeFunctionName = tostring(FunctionName),
+                    RuntimeFunctionSource = DebugSource,
+                    RuntimeFunctionLine = tonumber(Info.linedefined) or 0,
+                    RuntimeUpvalues = tostring(UpvalueSummary),
+                    RuntimePrelude = GetFunctionUpvaluePrelude(FunctionObject, DecompiledSource)
+                }
+                ReadableSourceByteCount = ReadableSourceByteCount + #DecompiledSource
+                DeepFunctionsDecompiled = DeepFunctionsDecompiled + 1
+                if DecompiledSource:find("ServerScriptService", 1, true) or DecompiledSource:find("ServerStorage", 1, true) then
+                    DeepFunctionsWithReferences = DeepFunctionsWithReferences + 1
+                    local ScanSuccess, ScanError = pcall(ScanSource, DecompiledSource, RecordName, "Client-loaded function closure")
+                    if not ScanSuccess then
+                        AddOutput("Deep function reference pass failed: " .. tostring(FunctionName) .. " | " .. tostring(ScanError))
+                    end
+                end
+                return true
+            end
+
+            local function ScanGarbageCollectedReferences()
+                local GetGcFunction = type(env) == "table" and (env.getgc or env.get_gc_objects) or nil
+                if type(GetGcFunction) ~= "function" then
+                    GetGcFunction = GetGlobal("getgc") or GetGlobal("get_gc_objects")
+                end
+                if type(GetGcFunction) ~= "function" then
+                    AddOutput("GC scan unavailable: this executor does not expose getgc/get_gc_objects.")
+                    return 0, 0
+                end
+                local Success, Objects = pcall(GetGcFunction, true)
+                if not Success or type(Objects) ~= "table" then
+                    Success, Objects = pcall(GetGcFunction)
+                end
+                if not Success or type(Objects) ~= "table" then
+                    AddOutput("GC scan failed: could not enumerate runtime objects.")
+                    return 0, 0
+                end
+                local Inspected = 0
+                local StringsScanned = 0
+                local MaxGcObjects = math.min(#Objects, 30000)
+                for Index = 1, MaxGcObjects do
+                    if StopRequested then
+                        break
+                    end
+                    local Object = Objects[Index]
+                    if type(Object) == "string" then
+                        if Object:find("ServerScriptService", 1, true) or Object:find("ServerStorage", 1, true) then
+                            StringsScanned = StringsScanned + 1
+                            ScanRuntimeReferenceText(Object, "GC string " .. tostring(Index), "GC string")
+                        end
+                    elseif type(Object) == "function" then
+                        local FunctionInfo = GetRuntimeFunctionInfo(Object)
+                        local Upvalues = GetFunctionUpvalues(Object)
+                        if type(Upvalues) == "table" then
+                            for UpvalueIndex, Upvalue in pairs(Upvalues) do
+                                if type(Upvalue) == "string" then
+                                    if Upvalue:find("ServerScriptService", 1, true) or Upvalue:find("ServerStorage", 1, true) then
+                                        StringsScanned = StringsScanned + 1
+                                        ScanRuntimeReferenceText(Upvalue, "GC function " .. tostring(Index) .. " upvalue " .. tostring(UpvalueIndex), "Function upvalue")
+                                    end
+                                elseif type(Upvalue) == "table" then
+                                    local PairCount = 0
+                                    for Key, Value in pairs(Upvalue) do
+                                        PairCount = PairCount + 1
+                                        if type(Key) == "string" and (Key:find("ServerScriptService", 1, true) or Key:find("ServerStorage", 1, true)) then
+                                            StringsScanned = StringsScanned + 1
+                                            ScanRuntimeReferenceText(Key, "GC function " .. tostring(Index) .. " upvalue table key", "Upvalue table key")
+                                        end
+                                        if type(Value) == "string" and (Value:find("ServerScriptService", 1, true) or Value:find("ServerStorage", 1, true)) then
+                                            StringsScanned = StringsScanned + 1
+                                            ScanRuntimeReferenceText(Value, "GC function " .. tostring(Index) .. " upvalue table value", "Upvalue table value")
+                                        end
+                                        if PairCount >= 100 then
+                                            break
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                        if IsClientLoadedFunction(FunctionInfo) then
+                            local FunctionName = tostring(FunctionInfo.name or "")
+                            if FunctionName == "" or FunctionName == "?" then
+                                FunctionName = "anonymous_" .. tostring(Index)
+                            end
+                            DeepFunctionsInspected = DeepFunctionsInspected + 1
+                            if DeepFunctionsInspected <= 400 then
+                                AddOutput("DeepDig scanning " .. FunctionName .. " for deep chains...")
+                            end
+                            if DeepFunctionsInspected <= 480 and not StopRequested then
+                                local UpvalueSummary = GetFunctionUpvalueSummary(Object)
+                                local FunctionAdded = AddRuntimeFunctionSource(Object, FunctionInfo, FunctionName, UpvalueSummary)
+                                if FunctionAdded then
+                                    AddOutput("  ↳ Client function source indexed: " .. FunctionName .. " | " .. tostring(FunctionInfo.short_src or FunctionInfo.source or "unknown source"))
+                                end
+                            end
+                        end
+                    elseif type(Object) == "table" then
+                        local PairCount = 0
+                        for Key, Value in pairs(Object) do
+                            PairCount = PairCount + 1
+                            if type(Key) == "string" and (Key:find("ServerScriptService", 1, true) or Key:find("ServerStorage", 1, true)) then
+                                StringsScanned = StringsScanned + 1
+                                ScanRuntimeReferenceText(Key, "GC table " .. tostring(Index) .. " key", "GC table key")
+                            end
+                            if type(Value) == "string" and (Value:find("ServerScriptService", 1, true) or Value:find("ServerStorage", 1, true)) then
+                                StringsScanned = StringsScanned + 1
+                                ScanRuntimeReferenceText(Value, "GC table " .. tostring(Index) .. " value", "GC table value")
+                            end
+                            if PairCount >= 80 then
+                                break
+                            end
+                        end
+                    end
+                    Inspected = Inspected + 1
+                    if Index % 100 == 0 then
+                        PutStatus("Inspecting runtime references " .. tostring(Index) .. " / " .. tostring(MaxGcObjects))
+                        task.wait()
+                    end
+                end
+                return Inspected, StringsScanned
+            end
+
+            local function ClearReconstructionRoots()
+                local Removed = 0
+                for _, ServiceName in ipairs({"ServerScriptService", "ServerStorage"}) do
+                    local ServiceRoot = GetService(ServiceName)
+                    if ServiceRoot then
+                        local Root = nil
+                        pcall(function()
+                            Root = ServiceRoot:FindFirstChild("VD Reconst")
+                        end)
+                        local IsOwned = false
+                        pcall(function()
+                            IsOwned = Root and Root:GetAttribute("ValmReconstructionRoot") == true
+                        end)
+                        if Root and IsOwned then
+                            local Descendants = {}
+                            pcall(function()
+                                Descendants = Root:GetDescendants()
+                            end)
+                            Removed = Removed + #Descendants + 1
+                            pcall(function()
+                                Root:Destroy()
+                            end)
+                        end
+                    end
+                end
+                ServerReconstructionRoots = {}
+                ReconstructedObjectSeen = {}
+                ReferenceObjectsCreated = 0
+                return Removed
+            end
+
+            local function GetReportText()
+                local Lines = {
+                    "Valm Dex Script Reconstructor Report",
+                    "PlaceId: " .. tostring(game.PlaceId),
+                    "Date: " .. tostring(os.date("%Y-%m-%d %H:%M:%S")),
+                    "Accessible scripts discovered: " .. tostring(#ScriptObjects),
+                    "Scripts with readable source: " .. tostring(DecompiledCount),
+                    "Loaded modules discovered: " .. tostring(LoadedModuleCount),
+                    "GC objects inspected: " .. tostring(GcObjectCount),
+                    "GC strings scanned: " .. tostring(GcStringCount),
+                    "References found: " .. tostring(#FoundPaths),
+                    "Local reference objects created: " .. tostring(ReferenceObjectsCreated),
+                    "Client-visible roots: " .. tostring(ScanRootsSummary),
+                    "Note: server-only source is not recovered unless it is directly exposed to this runtime.",
+                    "Reconstructed trees exist only in this client's local instance view.",
+                    ""
+                }
+                for _, Entry in ipairs(FoundPaths) do
+                    local EvidenceNames = {}
+                    for EvidenceName in pairs(Entry.Evidence or {}) do
+                        EvidenceNames[#EvidenceNames + 1] = EvidenceName
+                    end
+                    table.sort(EvidenceNames)
+                    Lines[#Lines + 1] = Entry.Path .. " | " .. tostring(Entry.Result)
+                    Lines[#Lines + 1] = "  Source: " .. tostring(Entry.SourceName)
+                    Lines[#Lines + 1] = "  Evidence: " .. table.concat(EvidenceNames, ", ")
+                    Lines[#Lines + 1] = "  Evidence sources: " .. tostring(CountEvidenceSources(Entry.EvidenceSources))
+                    Lines[#Lines + 1] = "  Path confidence: " .. GetPathConfidence(CountEvidenceSources(Entry.EvidenceSources))
+                    Lines[#Lines + 1] = "  Function match: " .. tostring(Entry.MatchConfidence or "NONE") .. " (" .. tostring(Entry.MatchConfidenceScore or 0) .. "/100)"
+                    Lines[#Lines + 1] = "  Match detail: " .. tostring(Entry.MatchType or "unmatched") .. (tostring(Entry.MatchedFunctionName or "") ~= "" and (" · " .. tostring(Entry.MatchedFunctionName)) or "")
+                    Lines[#Lines + 1] = "  Related functions included: " .. tostring(Entry.RelatedFunctionCount or 0)
+                    Lines[#Lines + 1] = "  Matched source: " .. (tostring(Entry.MatchedSourceName or "") ~= "" and tostring(Entry.MatchedSourceName) or "none")
+                    Lines[#Lines + 1] = "  References: " .. tostring(Entry.ReferenceCount or 1) .. " | duplicate hits: " .. tostring(Entry.DuplicateReferenceCount or 0)
+                end
+                return table.concat(Lines, "\n")
             end
 
             local function ResetScan()
                 OutputLines = {
                     Header,
-                    "RS AND WORKSPACE ONLY..!",
-                    "Uses YSS Scanner",
-                    "Only matching referenced functions are reconstructed; full source cloning is skipped.",
-                    "Reference-derived objects are not guaranteed to match original server source."
+                    "METHOD: " .. SelectedReconstructionMethod,
+                    "Accessible script discovery and client-visible service reference scanning.",
+                    "ServerStorage and ServerScriptService contents are not read; their paths are inferred from client-visible references.",
+                    "Matched client-visible function source is placed below the Valm attribution; unmatched references are labeled clearly.",
+                    "Server-only source is not recovered or bypassed."
                 }
                 FoundPaths = {}
                 FoundSeen = {}
+                ReadableSourceRecords = {}
+                ReadableSourceByteCount = 0
+                CrossSourceMatchingEnabled = false
+                DeepFunctionsInspected = 0
+                DeepFunctionsDecompiled = 0
+                DeepFunctionsWithReferences = 0
                 DecompiledCount = 0
                 ReferenceObjectsCreated = 0
                 WorkspaceScriptsFound = 0
                 ReplicatedStorageScriptsFound = 0
+                GcObjectCount = 0
+                GcStringCount = 0
+                ServiceScanCounts = {}
                 FailedCount = 0
                 RemoteCount = 0
                 RemoteEventCount = 0
@@ -35818,6 +40378,8 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 RemotePathSeen = {}
                 StopRemoteLogCapture()
                 ReconstructedObjectSeen = {}
+                ReferenceModuleHints = {}
+                ReferenceClassHints = {}
             end
 
             local ScannerExpanded = false
@@ -35832,15 +40394,153 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 end
             end
 
-            local function FinishScanButton()
+            local function FinishScanButton(KeepSnapshot)
                 StopRemoteLogCapture()
                 Busy = false
-                SnapshotReady = false
+                WaitingForSnapshot = false
+                SnapshotReady = KeepSnapshot == true
                 SnapshotBusy = false
+                StopRequested = false
                 ScanButton.Active = true
                 ScanButton.AutoButtonColor = true
-                ScanButton.Text = "Scan Again"
+                ScanButton.Text = KeepSnapshot and "DECOMPILE SELECTED" or "DISCOVER AGAIN"
+                SelectScriptsButton.Active = SnapshotReady and #ScriptPickerEntries > 0
+                SelectScriptsButton.AutoButtonColor = SelectScriptsButton.Active
+                StopButton.Active = false
+                StopButton.AutoButtonColor = false
             end
+
+            local function UpdateScannerToggles()
+                ModuleToggleButton.Text = "MODULES: " .. (ScanLoadedModules and "ON" or "OFF")
+                GcToggleButton.Text = "GC / UPVALUES: " .. (ScanGcReferences and "ON" or "OFF")
+                RemoteToggleButton.Text = "REMOTES: " .. (ScanRemoteInventoryEnabled and "ON" or "OFF")
+                PlayerToggleButton.Text = "PLAYER ROOTS: " .. (IncludePlayerContainers and "ON" or "OFF")
+                ModuleToggleButton.BackgroundColor3 = ScanLoadedModules and Accent or Surface
+                GcToggleButton.BackgroundColor3 = ScanGcReferences and Accent or Surface
+                RemoteToggleButton.BackgroundColor3 = ScanRemoteInventoryEnabled and Accent or Surface
+                PlayerToggleButton.BackgroundColor3 = IncludePlayerContainers and Accent or Surface
+            end
+
+            ModuleToggleButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then return end
+                ScanLoadedModules = not ScanLoadedModules
+                SnapshotReady = false
+                UpdateScannerToggles()
+            end)
+
+            GcToggleButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then return end
+                ScanGcReferences = not ScanGcReferences
+                UpdateScannerToggles()
+            end)
+
+            RemoteToggleButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then return end
+                ScanRemoteInventoryEnabled = not ScanRemoteInventoryEnabled
+                UpdateScannerToggles()
+            end)
+
+            PlayerToggleButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then return end
+                IncludePlayerContainers = not IncludePlayerContainers
+                SnapshotReady = false
+                UpdateScannerToggles()
+            end)
+
+            StopButton.Active = false
+            StopButton.AutoButtonColor = false
+            StopButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then
+                    StopRequested = true
+                    PutStatus("Stopping after the current inspection step...")
+                    StopButton.Text = "STOPPING"
+                end
+            end)
+
+            CopyPathsButton.Activated:Connect(function()
+                if #FoundPaths == 0 then
+                    PutStatus("No reference paths are available to copy.")
+                    return
+                end
+                local ClipboardFunction = type(env) == "table" and (env.setclipboard or env.toclipboard) or nil
+                if type(ClipboardFunction) ~= "function" then
+                    ClipboardFunction = GetGlobal("setclipboard") or GetGlobal("toclipboard")
+                end
+                if type(ClipboardFunction) ~= "function" then
+                    PutStatus("Clipboard access is unavailable in this executor.")
+                    return
+                end
+                local Paths = {}
+                for _, Entry in ipairs(FoundPaths) do
+                    Paths[#Paths + 1] = Entry.Path
+                end
+                local CopySuccess, CopyError = pcall(ClipboardFunction, table.concat(Paths, "\n"))
+                PutStatus(CopySuccess and ("Copied " .. tostring(#Paths) .. " reference paths.") or ("Clipboard failed: " .. tostring(CopyError)))
+            end)
+
+            SaveReportButton.Activated:Connect(function()
+                local Writer = type(env) == "table" and env.writefile or GetGlobal("writefile")
+                local FolderMaker = type(env) == "table" and env.makefolder or GetGlobal("makefolder")
+                if type(Writer) ~= "function" then
+                    PutStatus("File writing is unavailable in this executor.")
+                    return
+                end
+                if type(FolderMaker) == "function" then
+                    pcall(FolderMaker, "VD")
+                    pcall(FolderMaker, "VD/saved")
+                end
+                local ReportText = GetReportText()
+                local ReportPath = "VD/saved/ScriptReconstructor_" .. tostring(game.PlaceId) .. "_" .. tostring(os.time()) .. ".txt"
+                local SaveSuccess, SaveError = pcall(Writer, ReportPath, ReportText)
+                PutStatus(SaveSuccess and ("Saved report: " .. ReportPath) or ("Report save failed: " .. tostring(SaveError)))
+            end)
+
+            ClearReferencesButton.Activated:Connect(function()
+                if Busy or WaitingForSnapshot then
+                    PutStatus("Stop the current scan before clearing reconstructed references.")
+                    return
+                end
+                local Removed = ClearReconstructionRoots()
+                if Main.Apps and Main.Apps.Explorer then
+                    pcall(function()
+                        if type(Main.Apps.Explorer.ForceUpdate) == "function" then Main.Apps.Explorer.ForceUpdate() end
+                        if type(Main.Apps.Explorer.Refresh) == "function" then Main.Apps.Explorer.Refresh() end
+                    end)
+                end
+                PutStatus("Removed " .. tostring(Removed) .. " local reference objects. Original game objects were not changed.")
+                PutResults()
+            end)
+
+            UpdateScannerToggles()
+
+            ScannerInput.InputBegan:Connect(function(Input, Processed)
+                if not Panel.Visible or Processed or Input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+                if ScannerInput:GetFocusedTextBox() then return end
+                local ControlDown = ScannerInput:IsKeyDown(Enum.KeyCode.LeftControl) or ScannerInput:IsKeyDown(Enum.KeyCode.RightControl)
+                local ShiftDown = ScannerInput:IsKeyDown(Enum.KeyCode.LeftShift) or ScannerInput:IsKeyDown(Enum.KeyCode.RightShift)
+                if Input.KeyCode == Enum.KeyCode.Escape then
+                    if Busy or WaitingForSnapshot then
+                        StopButton:Activate()
+                    end
+                    return
+                end
+                if not ControlDown or not ShiftDown then return end
+                if Input.KeyCode == Enum.KeyCode.C then
+                    CopyPathsButton:Activate()
+                elseif Input.KeyCode == Enum.KeyCode.S then
+                    SaveReportButton:Activate()
+                elseif Input.KeyCode == Enum.KeyCode.X then
+                    ClearReferencesButton:Activate()
+                elseif Input.KeyCode == Enum.KeyCode.M then
+                    ModuleToggleButton:Activate()
+                elseif Input.KeyCode == Enum.KeyCode.G then
+                    GcToggleButton:Activate()
+                elseif Input.KeyCode == Enum.KeyCode.R then
+                    RemoteToggleButton:Activate()
+                elseif Input.KeyCode == Enum.KeyCode.P then
+                    PlayerToggleButton:Activate()
+                end
+            end)
 
             local function StartScan()
                 if Busy or WaitingForSnapshot then
@@ -35855,7 +40555,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 end
                 RequestedScriptLimit = math.min(math.floor(ParsedLimit), 50000)
                 MaxScriptObjects = RequestedScriptLimit == 0 and math.huge or RequestedScriptLimit
-                MaxVisitedObjects = RequestedScriptLimit == 0 and 1000000 or math.clamp(RequestedScriptLimit * 80, 85000, 1000000)
+                MaxVisitedObjects = RequestedScriptLimit == 0 and 400000 or math.clamp(RequestedScriptLimit * 80, 80000, 400000)
                 ScanLimitInput.Text = tostring(RequestedScriptLimit)
                 if ParsedLimit > 50000 then
                     Notify("Script limit capped at 50000 per scan", 3)
@@ -35863,25 +40563,38 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 RevealScanProgress()
 
                 if not SnapshotReady then
+                    ScriptPickerPanel.Visible = false
+                    SelectScriptsButton.Active = false
+                    SelectScriptsButton.AutoButtonColor = false
                     WaitingForSnapshot = true
+                    StopRequested = false
+                    StopButton.Active = true
+                    StopButton.AutoButtonColor = true
+                    StopButton.Text = "STOP"
                     ScanButton.Active = false
                     ScanButton.AutoButtonColor = false
                     ScanButton.Text = "Preparing..."
-                    PutStatus("Discovering scripts visible to this runtime...")
+                    PutStatus("Discovering scripts, visible service trees and loaded modules...")
                     if not SnapshotBusy then
                         SnapshotBusy = true
                         task.spawn(function()
                             local Success, Scripts, Traversed, RootSummary, WasTruncated = pcall(CollectScripts)
                             if Success then
                                 ScriptObjects = Scripts
+                                table.clear(SelectedScriptMap)
+                                for _, Object in ipairs(ScriptObjects) do
+                                    SelectedScriptMap[Object] = true
+                                end
+                                BuildScriptPickerEntries()
                                 ObjectCount = Traversed
                                 ScanRootsSummary = RootSummary or ""
                                 ScanTruncated = WasTruncated == true
                                 SnapshotReady = true
                                 AddOutput("Discovered " .. tostring(#ScriptObjects) .. " accessible scripts in " .. tostring(ObjectCount) .. " visited objects.")
                                 AddOutput("Requested script limit: " .. (RequestedScriptLimit == 0 and "all discovered" or tostring(RequestedScriptLimit)))
-                                AddOutput("Roots scanned: ReplicatedStorage, Workspace")
-                                AddOutput("No other services or LocalPlayer containers are scanned.")
+                                AddOutput("Roots scanned: " .. tostring(RootSummary or "none"))
+                                AddOutput("Loaded module instances added: " .. tostring(LoadedModuleCount))
+                                AddOutput("Only objects exposed to this client runtime are included.")
                                 if ScanTruncated then
                                     AddOutput("Discovery limit reached. Some objects or scripts may not have been visited.")
                                 end
@@ -35899,23 +40612,50 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         WaitingForSnapshot = false
                         ScanButton.Active = true
                         ScanButton.AutoButtonColor = true
-                        ScanButton.Text = "Scan"
-                        if SnapshotReady then
-                            StartScan()
+                        ScanButton.Text = "SCAN"
+                        if StopRequested then
+                            PutStatus("Discovery stopped by user.")
+                            PutResults()
+                            FinishScanButton()
+                        elseif SnapshotReady then
+                            PutStatus("Found " .. tostring(#ScriptObjects) .. " scripts. Choose what to include, then decompile the selection.")
+                            RefreshScriptPicker()
+                            ScriptPickerPanel.Visible = #ScriptObjects > 0
+                            FinishScanButton(true)
                         else
                             PutStatus("Unable to discover scripts")
                             PutResults()
+                            FinishScanButton()
                         end
                     end)
                     return
                 end
 
+                table.clear(ActiveScriptObjects)
+                for _, Object in ipairs(ScriptObjects) do
+                    if SelectedScriptMap[Object] == true then
+                        ActiveScriptObjects[#ActiveScriptObjects + 1] = Object
+                    end
+                end
+                if #ActiveScriptObjects == 0 then
+                    PutStatus(#ScriptObjects == 0 and "No accessible scripts were found in the selected scope." or "Choose at least one script in the selection list.")
+                    ScriptPickerPanel.Visible = #ScriptObjects > 0
+                    return
+                end
+
                 Busy = true
+                ScriptPickerPanel.Visible = false
+                SelectScriptsButton.Active = false
+                SelectScriptsButton.AutoButtonColor = false
+                StopRequested = false
+                StopButton.Active = true
+                StopButton.AutoButtonColor = true
+                StopButton.Text = "STOP"
                 ScanButton.Active = false
                 ScanButton.AutoButtonColor = false
-                ScanButton.Text = "Scanning..."
+                ScanButton.Text = "SCANNING..."
                 ResetScan()
-                local TotalScripts = #ScriptObjects
+                local TotalScripts = #ActiveScriptObjects
                 local StartTime = os.clock()
                 local TotalDecompileTime = 0
                 PutStatus("Starting 0 / " .. tostring(TotalScripts))
@@ -35924,13 +40664,27 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
                 task.spawn(function()
                     local Success, ErrorMessage = pcall(function()
-                        StartRemoteLogCapture()
-                        ScanRemoteInventory()
+                        AddOutput("CLIENT-VISIBLE DISCOVERY")
+                        AddOutput("Method: " .. SelectedReconstructionMethod)
+                        AddOutput("Roots: " .. tostring(ScanRootsSummary))
+                        AddOutput("Scripts queued: " .. tostring(TotalScripts) .. " | loaded modules: " .. tostring(LoadedModuleCount))
+                        AddOutput("ServerStorage and ServerScriptService contents are not read; paths are inferred from client-visible references.")
+                        AddOutput("")
+                        if SelectedReconstructionMethod == "Valm DeepDig" and ScanRemoteInventoryEnabled then
+                            StartRemoteLogCapture()
+                            ScanRemoteInventory()
+                        elseif SelectedReconstructionMethod == "YSS V1" then
+                            AddOutput("YSS V1 RECONSTRUCTION SCAN")
+                            AddOutput("Scanning accessible client scripts for ServerStorage and ServerScriptService path references.")
+                            AddOutput("Runtime GC and remote trace passes are skipped in YSS V1 mode.")
+                        else
+                            AddOutput("Optional GC/upvalue and remote inventory passes are disabled by default to reduce lag. Ctrl+Shift+G and Ctrl+Shift+R toggle them.")
+                        end
                         if TotalScripts == 0 then
                             AddOutput("No Script, LocalScript, or ModuleScript instances were exposed by the current runtime.")
                         end
 
-                        for Index, Object in ipairs(ScriptObjects) do
+                        for Index, Object in ipairs(ActiveScriptObjects) do
                             local SourceName = GetPath(Object)
                             local PathSegments = GetPathSegments(Object)
                             local SourceRootName = PathSegments[1] or "Unknown"
@@ -35940,15 +40694,48 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                                 ReplicatedStorageScriptsFound = ReplicatedStorageScriptsFound + 1
                             end
 
-                            PutStatus("Reading " .. tostring(Index) .. " / " .. tostring(TotalScripts) .. " · " .. ShortenPath(SourceName, 48))
+                            if StopRequested then
+                                AddOutput("Scan stopped by user. Remaining scripts were skipped.")
+                                break
+                            end
+                            PutStatus("Reading " .. tostring(Index) .. " / " .. tostring(TotalScripts) .. " · " .. ShortenPath(SourceName, 62))
 
                             local ItemStart = os.clock()
                             local DecompiledSource, DecompileError = DecompileForReconstruction(Object)
 
                             if IsValidDecompile(DecompiledSource) then
-                                local SourceSuccess, SourceError = pcall(ScanSource, DecompiledSource, SourceName)
+                                if #ReadableSourceRecords < 3000 and ReadableSourceByteCount + #DecompiledSource <= 48 * 1024 * 1024 then
+                                    ReadableSourceRecords[#ReadableSourceRecords + 1] = {
+                                        Source = DecompiledSource,
+                                        SourceName = SourceName,
+                                        FunctionNames = GetDeclaredFunctionNames(DecompiledSource)
+                                    }
+                                    ReadableSourceByteCount = ReadableSourceByteCount + #DecompiledSource
+                                end
+                                local SourceSuccess, SourceError = pcall(ScanSelectedSource, DecompiledSource, SourceName, SelectedReconstructionMethod == "YSS V1" and "YSS V1 static reference" or "Script source")
                                 DecompiledCount = DecompiledCount + 1
                                 AddOutput("VIEWABLE SOURCE: " .. SourceName .. " | " .. tostring(#DecompiledSource) .. " bytes")
+                                local SourceFunctionNames = GetDeclaredFunctionNames(DecompiledSource)
+                                for FunctionIndex, FunctionName in ipairs(SourceFunctionNames) do
+                                    if StopRequested then
+                                        break
+                                    end
+                                    DeepFunctionsInspected = DeepFunctionsInspected + 1
+                                    if DeepFunctionsInspected <= 280 then
+                                        AddOutput("DeepDig scanning " .. tostring(FunctionName) .. " for deep chains...")
+                                    end
+                                    local FunctionSource = ExtractFunction(DecompiledSource, FunctionName)
+                                    if SelectedReconstructionMethod == "Valm DeepDig" and FunctionSource and (FunctionSource:find("ServerScriptService", 1, true) or FunctionSource:find("ServerStorage", 1, true)) then
+                                        local DeepScanSuccess, DeepScanError = pcall(ScanSource, FunctionSource, SourceName .. " :: " .. tostring(FunctionName), "Deep client function")
+                                        if not DeepScanSuccess then
+                                            AddOutput("Deep chain scan failed: " .. tostring(FunctionName) .. " | " .. tostring(DeepScanError))
+                                        end
+                                    end
+                                    if FunctionIndex % 40 == 0 then
+                                        PutStatus("Deep-scanning " .. tostring(FunctionIndex) .. " / " .. tostring(#SourceFunctionNames) .. " functions in " .. ShortenPath(SourceName, 42))
+                                        task.wait()
+                                    end
+                                end
 
                                 if not SourceSuccess then
                                     FailedCount = FailedCount + 1
@@ -35977,28 +40764,185 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
                         end
 
+                        if not StopRequested and ScanGcReferences and SelectedReconstructionMethod == "Valm DeepDig" then
+                            AddOutput("")
+                            AddOutput("DEEP RUNTIME REFERENCE PASS")
+                            local GcSuccess, Inspected, StringsScanned = pcall(ScanGarbageCollectedReferences)
+                            if GcSuccess then
+                                GcObjectCount = tonumber(Inspected) or 0
+                                GcStringCount = tonumber(StringsScanned) or 0
+                                AddOutput("GC objects inspected: " .. tostring(GcObjectCount))
+                                AddOutput("GC strings scanned: " .. tostring(GcStringCount))
+                                AddOutput("Client-loaded functions inspected: " .. tostring(DeepFunctionsInspected))
+                                AddOutput("Client-loaded function sources recovered: " .. tostring(DeepFunctionsDecompiled))
+                                AddOutput("Function sources containing service references: " .. tostring(DeepFunctionsWithReferences))
+                            else
+                                AddOutput("GC scan failed: " .. tostring(Inspected))
+                            end
+                        elseif SelectedReconstructionMethod == "YSS V1" then
+                            AddOutput("YSS V1 skips the DeepDig GC / function-upvalue pass; readable cross-source function matching remains enabled.")
+                        elseif not ScanGcReferences then
+                            AddOutput("GC and function-upvalue reference scanning is disabled.")
+                        end
+
+                        if (SelectedReconstructionMethod == "Valm DeepDig" or SelectedReconstructionMethod == "YSS V1") and #FoundPaths > 0 and #ReadableSourceRecords > 0 then
+                            CrossSourceMatchingEnabled = true
+                            AddOutput("")
+                            AddOutput("CROSS-SOURCE FUNCTION MATCH PASS · selected scan scope")
+                            local UpgradedCount = 0
+                            for _, Entry in ipairs(FoundPaths) do
+                                if StopRequested then break end
+                                local RootName, PathValue = tostring(Entry.Path):match("^(ServerScriptService)%.(.+)$")
+                                if not RootName then
+                                    RootName, PathValue = tostring(Entry.Path):match("^(ServerStorage)%.(.+)$")
+                                end
+                                if RootName and PathValue then
+                                    local UpgradeSuccess, UpgradeResult, UpgradeMetadata = CreateReferenceReconstruction(RootName, string.split(PathValue, "."), nil, Entry.SourceName, ReferenceModuleHints[Entry.Path] == true, "Cross-source function matching")
+                                    if UpgradeSuccess and tostring(UpgradeResult):find("matched reference", 1, true) then
+                                        Entry.Created = true
+                                        Entry.Result = tostring(UpgradeResult)
+                                        Entry.FunctionMatched = true
+                                        if type(UpgradeMetadata) == "table" then
+                                            Entry.MatchScore = tonumber(UpgradeMetadata.MatchScore) or Entry.MatchScore or 0
+                                            Entry.RelatedFunctionCount = tonumber(UpgradeMetadata.RelatedFunctionCount) or Entry.RelatedFunctionCount or 0
+                                            Entry.MatchConfidence = tostring(UpgradeMetadata.MatchConfidence or Entry.MatchConfidence or "NONE")
+                                            Entry.MatchConfidenceScore = tonumber(UpgradeMetadata.MatchConfidenceScore) or Entry.MatchConfidenceScore or 0
+                                            Entry.MatchType = tostring(UpgradeMetadata.MatchType or Entry.MatchType or "unmatched")
+                                            Entry.MatchedFunctionName = tostring(UpgradeMetadata.MatchedFunctionName or Entry.MatchedFunctionName or "")
+                                            Entry.MatchedSourceName = tostring(UpgradeMetadata.MatchedSourceName or Entry.MatchedSourceName or "")
+                                            if Entry.MatchedSourceName ~= "" then
+                                                Entry.EvidenceSources[Entry.MatchedSourceName] = true
+                                            end
+                                        end
+                                        ApplyReferenceEvidenceMetadata(Entry)
+                                        UpgradedCount = UpgradedCount + 1
+                                    end
+                                end
+                            end
+                            AddOutput("Matched client-visible function snippets embedded in reconstructed scripts: " .. tostring(UpgradedCount))
+                            AddOutput("Readable source files indexed: " .. tostring(#ReadableSourceRecords))
+                            AddOutput("Readable source bytes indexed: " .. tostring(ReadableSourceByteCount))
+                        end
+
+                        for _, RemoteEntry in ipairs(RemotePaths) do
+                            local ServiceName, PathValue = tostring(RemoteEntry.Path):match("^(ServerScriptService)%.(.+)$")
+                            if not ServiceName then
+                                ServiceName, PathValue = tostring(RemoteEntry.Path):match("^(ServerStorage)%.(.+)$")
+                            end
+                            if ServiceName and PathValue then
+                                AddReference(ServiceName, string.split(PathValue, "."), RemoteEntry.Source, nil, false, "Observed client error trace")
+                            end
+                        end
+
+                        if (SelectedReconstructionMethod == "Valm DeepDig" or SelectedReconstructionMethod == "YSS V1") and #FoundPaths > 0 and #ReadableSourceRecords > 0 then
+                            CrossSourceMatchingEnabled = true
+                            local LateUpgradeCount = 0
+                            for _, Entry in ipairs(FoundPaths) do
+                                if StopRequested then break end
+                                local IsAlreadyMatched = Entry.FunctionMatched == true or tostring(Entry.Result):find("matched reference", 1, true) ~= nil
+                                if not IsAlreadyMatched then
+                                    local RootName, PathValue = tostring(Entry.Path):match("^(ServerScriptService)%.(.+)$")
+                                    if not RootName then
+                                        RootName, PathValue = tostring(Entry.Path):match("^(ServerStorage)%.(.+)$")
+                                    end
+                                    if RootName and PathValue then
+                                        local UpgradeSuccess, UpgradeResult, UpgradeMetadata = CreateReferenceReconstruction(RootName, string.split(PathValue, "."), nil, Entry.SourceName, ReferenceModuleHints[Entry.Path] == true, "Late cross-source function matching")
+                                        if UpgradeSuccess and tostring(UpgradeResult):find("matched reference", 1, true) then
+                                            Entry.Created = true
+                                            Entry.Result = tostring(UpgradeResult)
+                                            Entry.FunctionMatched = true
+                                            if type(UpgradeMetadata) == "table" then
+                                                Entry.MatchScore = tonumber(UpgradeMetadata.MatchScore) or Entry.MatchScore or 0
+                                                Entry.RelatedFunctionCount = tonumber(UpgradeMetadata.RelatedFunctionCount) or Entry.RelatedFunctionCount or 0
+                                                Entry.MatchConfidence = tostring(UpgradeMetadata.MatchConfidence or Entry.MatchConfidence or "NONE")
+                                                Entry.MatchConfidenceScore = tonumber(UpgradeMetadata.MatchConfidenceScore) or Entry.MatchConfidenceScore or 0
+                                                Entry.MatchType = tostring(UpgradeMetadata.MatchType or Entry.MatchType or "unmatched")
+                                                Entry.MatchedFunctionName = tostring(UpgradeMetadata.MatchedFunctionName or Entry.MatchedFunctionName or "")
+                                                Entry.MatchedSourceName = tostring(UpgradeMetadata.MatchedSourceName or Entry.MatchedSourceName or "")
+                                                if Entry.MatchedSourceName ~= "" then
+                                                    Entry.EvidenceSources[Entry.MatchedSourceName] = true
+                                                end
+                                            end
+                                            ApplyReferenceEvidenceMetadata(Entry)
+                                            LateUpgradeCount = LateUpgradeCount + 1
+                                        end
+                                    end
+                                end
+                            end
+                            if LateUpgradeCount > 0 then
+                                AddOutput("Late evidence pass identified additional function matches: " .. tostring(LateUpgradeCount))
+                            end
+                        end
+
                         local Elapsed = os.clock() - StartTime
                         AddOutput("")
                         AddOutput("RECONSTRUCTION SUMMARY")
                         AddOutput("Scripts discovered: " .. tostring(TotalScripts))
                         AddOutput("Requested script limit: " .. (RequestedScriptLimit == 0 and "all discovered" or tostring(RequestedScriptLimit)))
                         AddOutput("Game objects visited: " .. tostring(ObjectCount))
+                        AddOutput("Client-visible roots: " .. tostring(ScanRootsSummary))
+                        AddOutput("Loaded module instances added: " .. tostring(LoadedModuleCount))
                         AddOutput("Scripts with readable source: " .. tostring(DecompiledCount))
-                        AddOutput("Objects Reconstructed: " .. tostring(ReferenceObjectsCreated))
+                        AddOutput("GC objects inspected: " .. tostring(GcObjectCount))
+                        AddOutput("GC strings scanned: " .. tostring(GcStringCount))
+                        AddOutput("Client-loaded functions inspected: " .. tostring(DeepFunctionsInspected))
+                        AddOutput("Client-loaded function sources recovered: " .. tostring(DeepFunctionsDecompiled))
+                        AddOutput("Function sources containing service references: " .. tostring(DeepFunctionsWithReferences))
+                        AddOutput("Local reference objects created: " .. tostring(ReferenceObjectsCreated))
+                        local MatchedFunctionCount = 0
+                        local ReferenceModuleCount = 0
+                        local HighConfidenceMatchCount = 0
+                        local MediumConfidenceMatchCount = 0
+                        local LowConfidenceMatchCount = 0
+                        local HighConfidencePathCount = 0
+                        local MediumConfidencePathCount = 0
+                        local DuplicateReferenceCount = 0
+                        local RelatedFunctionCountTotal = 0
+                        for _, Entry in ipairs(FoundPaths) do
+                            local MatchConfidence = tostring(Entry.MatchConfidence or "NONE")
+                            local PathConfidence = GetPathConfidence(CountEvidenceSources(Entry.EvidenceSources))
+                            if Entry.FunctionMatched or tostring(Entry.Result):find("matched reference", 1, true) then
+                                MatchedFunctionCount = MatchedFunctionCount + 1
+                                if MatchConfidence == "HIGH" then
+                                    HighConfidenceMatchCount = HighConfidenceMatchCount + 1
+                                elseif MatchConfidence == "MEDIUM" then
+                                    MediumConfidenceMatchCount = MediumConfidenceMatchCount + 1
+                                else
+                                    LowConfidenceMatchCount = LowConfidenceMatchCount + 1
+                                end
+                            elseif tostring(Entry.Result):find("reference%-only") then
+                                ReferenceModuleCount = ReferenceModuleCount + 1
+                            end
+                            if PathConfidence == "HIGH" then
+                                HighConfidencePathCount = HighConfidencePathCount + 1
+                            elseif PathConfidence == "MEDIUM" then
+                                MediumConfidencePathCount = MediumConfidencePathCount + 1
+                            end
+                            DuplicateReferenceCount = DuplicateReferenceCount + (tonumber(Entry.DuplicateReferenceCount) or 0)
+                            RelatedFunctionCountTotal = RelatedFunctionCountTotal + (tonumber(Entry.RelatedFunctionCount) or 0)
+                        end
+                        AddOutput("Client function snippets included in reconstructed scripts: " .. tostring(MatchedFunctionCount))
+                        AddOutput("Related function snippets included, including primary matches: " .. tostring(RelatedFunctionCountTotal))
+                        AddOutput("Function match confidence: HIGH " .. tostring(HighConfidenceMatchCount) .. " | MEDIUM " .. tostring(MediumConfidenceMatchCount) .. " | LOW / TENTATIVE " .. tostring(LowConfidenceMatchCount))
+                        AddOutput("Path confidence: HIGH " .. tostring(HighConfidencePathCount) .. " | MEDIUM " .. tostring(MediumConfidencePathCount) .. " | LOW " .. tostring(math.max(0, #FoundPaths - HighConfidencePathCount - MediumConfidencePathCount)))
+                        AddOutput("Duplicate reference hits consolidated: " .. tostring(DuplicateReferenceCount))
+                        AddOutput("Reference-only modules: " .. tostring(ReferenceModuleCount))
                         AddOutput("Remotes discovered: " .. tostring(RemoteCount))
                         AddOutput("RemoteEvents: " .. tostring(RemoteEventCount))
                         AddOutput("RemoteFunctions: " .. tostring(RemoteFunctionCount))
                         AddOutput("UnreliableRemoteEvents: " .. tostring(UnreliableRemoteCount))
                         AddOutput("Observed client error messages: " .. tostring(RemoteErrorCount))
                         AddOutput("Server-service paths found in observed error messages: " .. tostring(RemotePathCount))
+                        AddOutput("Reconstruction method: " .. SelectedReconstructionMethod)
                         AddOutput("Workspace scripts discovered and analyzed: " .. tostring(WorkspaceScriptsFound))
                         AddOutput("ReplicatedStorage scripts discovered and analyzed: " .. tostring(ReplicatedStorageScriptsFound))
                         AddOutput("Failures: " .. tostring(FailedCount))
                         AddOutput("Elapsed time: " .. string.format("%.1f seconds", Elapsed))
-                        AddOutput("RS AND WORKSPACE ONLY..!")
-                        AddOutput("Output: ServerScriptService.VD Reconst")
-                        AddOutput("Reference layout: VD Reconst.ServerScriptService and VD Reconst.ServerStorage")
-                        AddOutput("Reference-derived objects are not guaranteed to match original server source.")
+                        AddOutput("REFERENCE RECONSTRUCTION OUTPUT")
+                        AddOutput("ServerScriptService/VD Reconst/")
+                        AddOutput("ServerStorage/VD Reconst/")
+                        AddOutput("Reconstructed reference objects place the Valm attribution header above matched client-visible source. Unmatched references keep an explicit diagnostic instead of fabricated source.")
+                        AddOutput("Nothing is created on the server. Server-only source is not read or bypassed; references do not reveal original code.")
 
                         AddOutput("")
                         AddOutput("SERVER-SERVICE REFERENCES FOUND IN ACCESSIBLE SCRIPTS")
@@ -36007,7 +40951,16 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         else
                             for _, Entry in ipairs(FoundPaths) do
                                 local State = Entry.Created and "created" or "not created: " .. tostring(Entry.Result)
-                                AddOutput(Entry.Path .. " | referenced by " .. Entry.SourceName .. " | " .. State .. " | reference reconstruction, not guaranteed to match original server source")
+                                local EvidenceNames = {}
+                                for EvidenceName in pairs(Entry.Evidence or {}) do EvidenceNames[#EvidenceNames + 1] = EvidenceName end
+                                table.sort(EvidenceNames)
+                                local EvidenceSourceCount = CountEvidenceSources(Entry.EvidenceSources)
+                                AddOutput(Entry.Path .. " | referenced by " .. Entry.SourceName .. " | " .. State)
+                                AddOutput("  Path confidence: " .. GetPathConfidence(EvidenceSourceCount) .. " · " .. tostring(EvidenceSourceCount) .. " independent source(s)")
+                                AddOutput("  Function confidence: " .. tostring(Entry.MatchConfidence or "NONE") .. " · " .. tostring(Entry.MatchConfidenceScore or 0) .. "/100 · " .. tostring(Entry.MatchType or "unmatched"))
+                                AddOutput("  Matched function: " .. (tostring(Entry.MatchedFunctionName or "") ~= "" and tostring(Entry.MatchedFunctionName) or "none") .. " | source: " .. (tostring(Entry.MatchedSourceName or "") ~= "" and tostring(Entry.MatchedSourceName) or "none"))
+                                AddOutput("  Related functions included: " .. tostring(Entry.RelatedFunctionCount or 0))
+                                AddOutput("  Evidence: " .. table.concat(EvidenceNames, ", ") .. " | references: " .. tostring(Entry.ReferenceCount or 1) .. " | duplicate hits: " .. tostring(Entry.DuplicateReferenceCount or 0))
                             end
                         end
 
@@ -36026,9 +40979,10 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                             AddOutput("Discovery was truncated by the safety limit; run again after narrowing the game state if needed.")
                         end
 
+                        LastReport = GetReportText()
                         PutResults()
                         PutEstimate("finished in " .. FormatMinutes(Elapsed):gsub("~", ""))
-                        PutStatus("Complete · " .. tostring(DecompiledCount) .. " sources · " .. tostring(ReferenceObjectsCreated) .. " objects reconstructed")
+                        PutStatus((StopRequested and "Stopped" or "Complete") .. " · " .. tostring(DecompiledCount) .. " sources · " .. tostring(#FoundPaths) .. " references · " .. tostring(ReferenceObjectsCreated) .. " local objects")
                         local ExplorerApp = Main.Apps and Main.Apps.Explorer
                         if ExplorerApp then
                             pcall(function()
@@ -36062,15 +41016,6 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 OnClick = function(IsOpen)
                     Panel.Visible = IsOpen
                     Title.Text = "Script Reconstructor."
-                end
-            })
-            RemoteScannerApp = Main.CreateApp({
-                Name = "XPCALL Remote Scanner",
-                Icon = "rbxassetid://13653149147",
-                Open = false,
-                OnClick = function(IsOpen)
-                    Panel.Visible = IsOpen
-                    Title.Text = "XPCALL Remote Scanner."
                 end
             })
 
@@ -36452,19 +41397,19 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 if MakeFolder then
                     local DexExists = false
                     if IsFolder then
-                        local DexSuccess, DexResult = pcall(IsFolder, "dex")
+                        local DexSuccess, DexResult = pcall(IsFolder, "VD")
                         DexExists = DexSuccess and DexResult == true
                     end
                     if not DexExists then
-                        pcall(MakeFolder, "dex")
+                        pcall(MakeFolder, "VD")
                     end
                     local SavedExists = false
                     if IsFolder then
-                        local FolderSuccess, FolderResult = pcall(IsFolder, "dex/saved")
+                        local FolderSuccess, FolderResult = pcall(IsFolder, "VD/saved")
                         SavedExists = FolderSuccess and FolderResult == true
                     end
                     if not SavedExists then
-                        pcall(MakeFolder, "dex/saved")
+                        pcall(MakeFolder, "VD/saved")
                     end
                 end
 
@@ -36504,7 +41449,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                 local ReportText = table.concat(Lines, "\n")
                 local SaveSuccess = false
                 if WriteFile then
-                    SaveSuccess = pcall(WriteFile, "dex/saved/kickban_scripts.txt", ReportText)
+                    SaveSuccess = pcall(WriteFile, "VD/saved/kickban_scripts.txt", ReportText)
                 end
                 local AddedToNotepad = false
                 if type(Main.AppendNotepadText) == "function" then
@@ -36638,7 +41583,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
                         end
                         RefreshOutput()
                         local Saved, AddedToNotepad = SaveReport(Hits, Attempted, Unreadable)
-                        AddOutput(Saved and "Saved: dex/saved/kickban_scripts.txt" or (AddedToNotepad and "Report added to Notepad; file saving is unavailable." or "Report could not be saved by this executor."))
+                        AddOutput(Saved and "Saved: VD/saved/kickban_scripts.txt" or (AddedToNotepad and "Report added to Notepad; file saving is unavailable." or "Report could not be saved by this executor."))
                         RefreshOutput()
                         _G.KICKBAN_SCRIPTS = Hits
                         if type(env) == "table" then
@@ -36668,7 +41613,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
             ScanButton.Activated:Connect(StartScan)
             ScanKBApp = Main.CreateApp({
                 Name = "Scan KB",
-                Icon = "rbxthumb://type=Asset&id=78086381285206&w=420&h=420",
+                Icon = "rbxassetid://119704868504910",
                 Open = false,
                 OnClick = function(IsOpen)
                     Panel.Visible = IsOpen
@@ -36705,12 +41650,12 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
 		local writefile,makefolder = env.writefile,env.makefolder
 
-		makefolder("dex")
-		makefolder("dex/assets")
-		makefolder("dex/saved")
-		makefolder("dex/plugins")
-		makefolder("dex/plugin_sources")
-		makefolder("dex/ModuleCache")
+		makefolder("VD")
+		makefolder("VD/assets")
+		makefolder("VD/saved")
+		makefolder("VD/plugins")
+		makefolder("VD/plugin_sources")
+		makefolder("VD/ModuleCache")
 	end
 
 	Main.SaveCurrentSettings = function()
@@ -36719,6 +41664,169 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 			local Success, Data = pcall(Main.ExportSettings)
 			if Success and type(Data) == "string" then pcall(SaveFunction, "DexPlusPlusSettings.json", Data) end
 		end
+	end
+
+	Main.ShowVersionChangelog = function()
+		local CurrentVersion = tostring(Main.Version or "Unknown")
+		if type(Settings) == "table" and tostring(Settings.ValmDexChangelogSeenVersion or "") == CurrentVersion then
+			return false
+		end
+
+		local Player = plr
+		if not Player then
+			local PlayersService = game:GetService("Players")
+			Player = PlayersService.LocalPlayer
+		end
+		if not Player then return false end
+
+		local PlayerGui = Player:FindFirstChildOfClass("PlayerGui")
+		if not PlayerGui then
+			local GuiSuccess, GuiResult = pcall(function()
+				return Player:WaitForChild("PlayerGui", 10)
+			end)
+			if GuiSuccess then PlayerGui = GuiResult end
+		end
+		if not PlayerGui then return false end
+
+		local ExistingGui = PlayerGui:FindFirstChild("ValmDexChangelog")
+		if ExistingGui then ExistingGui:Destroy() end
+
+		local ChangelogGui = Instance.new("ScreenGui")
+		ChangelogGui.Name = "ValmDexChangelog"
+		ChangelogGui.ResetOnSpawn = false
+		ChangelogGui.IgnoreGuiInset = false
+		ChangelogGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		ChangelogGui.DisplayOrder = 101500
+		ChangelogGui.Parent = PlayerGui
+
+		local PanelFrame = Instance.new("Frame")
+		PanelFrame.Name = "CFrame"
+		PanelFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+		PanelFrame.BackgroundColor3 = Color3.fromRGB(36, 36, 35)
+		PanelFrame.BorderSizePixel = 0
+		PanelFrame.ClipsDescendants = true
+		PanelFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+		PanelFrame.Size = UDim2.fromOffset(400, 260)
+		PanelFrame.Parent = ChangelogGui
+
+		local PanelStroke = Instance.new("UIStroke")
+		PanelStroke.Color = Color3.fromRGB(88, 88, 86)
+		PanelStroke.Transparency = 0.25
+		PanelStroke.Thickness = 1
+		PanelStroke.Parent = PanelFrame
+
+		local Header = Instance.new("Frame")
+		Header.Name = "Header"
+		Header.BackgroundColor3 = Color3.fromRGB(36, 36, 35)
+		Header.BackgroundTransparency = 1
+		Header.BorderSizePixel = 0
+		Header.Size = UDim2.new(1, 0, 0, 42)
+		Header.Parent = PanelFrame
+
+		local TitleLabel = Instance.new("TextLabel")
+		TitleLabel.Name = "Title"
+		TitleLabel.BackgroundTransparency = 1
+		TitleLabel.Position = UDim2.new(0, 16, 0, 0)
+		TitleLabel.Size = UDim2.new(1, -64, 1, 0)
+		TitleLabel.Font = Enum.Font.GothamBold
+		TitleLabel.Text = "Valm Dex — Changelog"
+		TitleLabel.TextColor3 = Color3.fromRGB(225, 225, 222)
+		TitleLabel.TextSize = 17
+		TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+		TitleLabel.Parent = Header
+
+		local CloseButton = Instance.new("TextButton")
+		CloseButton.Name = "Close"
+		CloseButton.AnchorPoint = Vector2.new(1, 0.5)
+		CloseButton.BackgroundColor3 = Color3.fromRGB(36, 36, 35)
+		CloseButton.BackgroundTransparency = 1
+		CloseButton.BorderSizePixel = 0
+		CloseButton.Position = UDim2.new(1, -8, 0.5, 0)
+		CloseButton.Size = UDim2.fromOffset(28, 28)
+		CloseButton.Font = Enum.Font.GothamBold
+		CloseButton.Text = "X"
+		CloseButton.TextColor3 = Color3.fromRGB(225, 225, 222)
+		CloseButton.TextSize = 14
+		CloseButton.Parent = Header
+
+		local ChangeScroll = Instance.new("ScrollingFrame")
+		ChangeScroll.Name = "ChangeF"
+		ChangeScroll.BackgroundTransparency = 1
+		ChangeScroll.BorderSizePixel = 0
+		ChangeScroll.Position = UDim2.new(0, 0, 0, 42)
+		ChangeScroll.Size = UDim2.new(1, 0, 1, -42)
+		ChangeScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+		ChangeScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		ChangeScroll.ScrollBarThickness = 4
+		ChangeScroll.ScrollBarImageColor3 = Color3.fromRGB(135, 135, 132)
+		ChangeScroll.Parent = PanelFrame
+
+		local ScrollPadding = Instance.new("UIPadding")
+		ScrollPadding.PaddingBottom = UDim.new(0, 10)
+		ScrollPadding.PaddingLeft = UDim.new(0, 14)
+		ScrollPadding.PaddingRight = UDim.new(0, 14)
+		ScrollPadding.PaddingTop = UDim.new(0, 10)
+		ScrollPadding.Parent = ChangeScroll
+
+		local ScrollLayout = Instance.new("UIListLayout")
+		ScrollLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		ScrollLayout.Padding = UDim.new(0, 12)
+		ScrollLayout.Parent = ChangeScroll
+
+		local Entry = Instance.new("Frame")
+		Entry.Name = "Entry"
+		Entry.BackgroundTransparency = 1
+		Entry.LayoutOrder = 1
+		Entry.Size = UDim2.new(1, 0, 0, 0)
+		Entry.AutomaticSize = Enum.AutomaticSize.Y
+		Entry.Parent = ChangeScroll
+
+		local EntryLayout = Instance.new("UIListLayout")
+		EntryLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		EntryLayout.Padding = UDim.new(0, 7)
+		EntryLayout.Parent = Entry
+
+		local VersionLabel = Instance.new("TextLabel")
+		VersionLabel.Name = "Version"
+		VersionLabel.BackgroundTransparency = 1
+		VersionLabel.LayoutOrder = 1
+		VersionLabel.Size = UDim2.new(1, 0, 0, 20)
+		VersionLabel.Font = Enum.Font.GothamBold
+		VersionLabel.Text = "Version " .. CurrentVersion .. " — What's new?"
+		VersionLabel.TextColor3 = Color3.fromRGB(225, 225, 222)
+		VersionLabel.TextSize = 15
+		VersionLabel.TextXAlignment = Enum.TextXAlignment.Left
+		VersionLabel.Parent = Entry
+
+		local ContentLabel = Instance.new("TextLabel")
+		ContentLabel.Name = "Content"
+		ContentLabel.BackgroundTransparency = 1
+		ContentLabel.LayoutOrder = 2
+		ContentLabel.Size = UDim2.new(1, 0, 0, 0)
+		ContentLabel.AutomaticSize = Enum.AutomaticSize.Y
+		ContentLabel.Font = Enum.Font.Gotham
+		ContentLabel.Text = "● Script Reconstructor now has a selectable scan-scope menu for Any Viewable Script, PlayerScripts, LocalScripts, ModuleScripts, client-run Scripts, ReplicatedStorage, ReplicatedFirst, Workspace, PlayerGui, CoreGui/CorePackages, StarterGui, and StarterPlayer. Container-specific modes only scan the selected root and descendants.\n\n● Discovery skips server-only service trees, caches script paths, yields in smaller batches, and decompiles fewer scripts per frame to reduce lag. GC/upvalue and remote inventory passes are off by default and can still be enabled manually.\n\n● Advanced Beautify Local now has a saved Variable Naming Style setting: Shortcutted Case, Pascal Case, camel Case, Snake Case, Screaming Snake Case, Flat Case, lowercase, and UPPERCASE. Generated locals follow the selected style while meaningful identifiers and Roblox service aliases keep their inferred names unless they are being renamed.\n\n● Generated local names still use numbered identifiers such as L_1, L_2, L_3 under the default Pascal Case style.\n\n● Local declaration binding is scope-aware: a variable is not visible inside its own initializer, nested functions preserve outer bindings when appropriate, and shadowed variables remain isolated.\n\n● Beautify Local validates token structure before applying edits; strings, comments, operators, literals, member names and table keys remain unchanged.\n\n● Reconstruction Intelligence now rates path confidence separately from function-match confidence.\n\n● Matched source output can include a bounded helper-function bundle, following directly called local helpers up to three dependency levels with a hard limit of eight functions.\n\n● Function matching uses the full inferred service path as additional evidence, not only the final object name.\n\n● Unmatched references include labeled client-visible evidence lines when the selected scan sources contain relevant references; evidence is not presented as original server implementation.\n\n● Confidence metadata includes the match score, matched function, match type, and source that supplied the match.\n\n● Repeated paths are consolidated while independent evidence sources and duplicate hits are counted separately.\n\n● Scan summaries and exported reports include confidence breakdowns, evidence-source counts, duplicate-reference counts, and match details.\n\n● Reconstructed scripts now place the Valm attribution header first, followed by a blank line and the matched client-visible function source. Required readable aliases and dependencies are included when available.\n\n● Valm DeepDig and YSS V1 remain selectable. Reconstructed references retain their ServerStorage or ServerScriptService destination, and use ModuleScript for required module references, an explicitly detected Script or LocalScript class when present, and Script as the conservative default for non-required script references. Matched function snippets come only from readable client-visible source; unmatched references are clearly labeled instead of being given fabricated source.\n\n● The original compact Script Reconstructor UI is preserved. No unrelated feature areas or separate MEGA Scanner UI were added."
+		ContentLabel.TextColor3 = Color3.fromRGB(225, 225, 222)
+		ContentLabel.TextSize = 14
+		ContentLabel.TextWrapped = true
+		ContentLabel.TextXAlignment = Enum.TextXAlignment.Left
+		ContentLabel.TextYAlignment = Enum.TextYAlignment.Top
+		ContentLabel.Parent = Entry
+
+		local CloseChangelog = function()
+			if type(Settings) == "table" then
+				Settings.ValmDexChangelogSeenVersion = CurrentVersion
+			end
+			if type(Main.SaveCurrentSettings) == "function" then
+				pcall(Main.SaveCurrentSettings)
+			end
+			if ChangelogGui and ChangelogGui.Parent then
+				ChangelogGui:Destroy()
+			end
+		end
+
+		CloseButton.Activated:Connect(CloseChangelog)
+		return true
 	end
 
 	Main.LocalDepsUpToDate = function()
@@ -36819,8 +41927,8 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 		local Total = #Targets
 		local Done = 0
 		local Failed = 0
-		local BatchSize = 20
-		local MaxAttempts = 3
+		local BatchSize = 40
+		local MaxAttempts = 1
 		for StartIndex = 1, Total, BatchSize do
 			local Batch = {}
 			for Index = StartIndex, math.min(Total, StartIndex + BatchSize - 1) do
@@ -36952,7 +42060,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 			"rbxassetid://131049758892610", "rbxassetid://132219639122842", "rbxassetid://133824470118301",
 			"rbxassetid://13429415320", "rbxassetid://136370266308673", "rbxassetid://14868125445",
 			"rbxassetid://16264282445", "rbxassetid://17105541494", "rbxassetid://73048556528442",
-			"rbxassetid://77864449231390", "rbxassetid://79777748023029", "rbxassetid://81725926165715",
+			"rbxassetid://87719841135531", "rbxassetid://79777748023029", "rbxassetid://81725926165715",
 			"rbxassetid://95721444344675"
 		}) do
 			Main.StartupAssetUris[AssetUri] = true
@@ -37005,7 +42113,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 		-- Fetch version if needed
 		intro.SetProgress("Fetching Roblox Version",0.3)
 		if Main.Elevated then
-			local fileVer = Lib.ReadFile("dex/deps_version.dat")
+			local fileVer = Lib.ReadFile("VD/deps_version.dat")
 			Main.ClientVersion = Version()
 			if fileVer then
 				Main.DepsVersionData = string.split(fileVer,"\n")
@@ -37037,9 +42145,9 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 
 		-- Save external deps locally if needed
 		if Main.Elevated and env.writefile and not Main.LocalDepsUpToDate() then
-			env.writefile("dex/deps_version.dat",Main.ClientVersion.."\n"..Main.RobloxVersion)
-			env.writefile("dex/rbx_api.dat",Main.RawAPI)
-			env.writefile("dex/rbx_rmd.dat",Main.RawRMD)
+			env.writefile("VD/deps_version.dat",Main.ClientVersion.."\n"..Main.RobloxVersion)
+			env.writefile("VD/rbx_api.dat",Main.RawAPI)
+			env.writefile("VD/rbx_rmd.dat",Main.RawRMD)
 		end
 
 		-- Load other modules
@@ -37061,7 +42169,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 		
 		
 		if env.readfile and listfiles then
-			local PluginFiles = listfiles("dex/plugins")
+			local PluginFiles = listfiles("VD/plugins")
 			if #PluginFiles > 0 then
 				intro.SetProgress("Loading Plugin Files",0.8)
 				for _, pluginDir in ipairs(PluginFiles) do
@@ -37114,22 +42222,18 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 		Lib.FastWait()
 
 		-- Done
-		intro.SetProgress("Loading textures",0.9)
-		coroutine.wrap(function()
-			local ReadyStart = tick()
-			while not Main.UIReady and tick() - ReadyStart < 30 do
-				Lib.FastWait(0.1)
+		intro.SetProgress("Starting Valm Dex",0.98)
+		task.spawn(function()
+			local ReadyDeadline = tick() + 8
+			while not Main.UIReady and tick() < ReadyDeadline do
+				task.wait(0.05)
 			end
 			if Main.UIReady and type(Main.PreloadUIAssets) == "function" then
-				local PreloadSuccess, LoadedCount, FailedCount = pcall(Main.PreloadUIAssets, intro)
+				local PreloadSuccess, LoadedCount, FailedCount = pcall(Main.PreloadUIAssets)
 				if not PreloadSuccess then
-					warn("[Valm Dex] Texture preload failed: " .. tostring(LoadedCount))
+					warn("[Valm Dex] Background texture preload failed: " .. tostring(LoadedCount))
 				elseif FailedCount and FailedCount > 0 then
-					warn("[Valm Dex] Some textures could not be preloaded: " .. tostring(FailedCount))
-				end
-				if type(Main.WaitForUISettle) == "function" then
-					local SettleSuccess, IsSettled = pcall(Main.WaitForUISettle, intro)
-					if not SettleSuccess then warn("[Valm Dex] Initial UI settle failed: " .. tostring(IsSettled)) end
+					warn("[Valm Dex] Some background textures could not be preloaded: " .. tostring(FailedCount))
 				end
 				if type(Main.ApplyUIOverrides) == "function" then pcall(Main.ApplyUIOverrides) end
 				if type(Main.RefreshInterfaceTheme) == "function" then
@@ -37137,37 +42241,34 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 				elseif type(Main.ApplyFullInterfaceTheme) == "function" then
 					pcall(Main.ApplyFullInterfaceTheme)
 				end
-				local PreloadOK, LateLoadedCount, LateFailedCount = pcall(Main.PreloadUIAssets, intro)
-				if PreloadOK then
-					if LateFailedCount and LateFailedCount > 0 then warn("[Valm Dex] Some late UI textures could not be preloaded: " .. tostring(LateFailedCount)) end
-				else
-					warn("[Valm Dex] Late texture preload failed: " .. tostring(LateLoadedCount))
-				end
-				if type(Main.WaitForUISettle) == "function" then
-					local SettleOk, SettleResult = pcall(Main.WaitForUISettle, intro)
-					if not SettleOk then warn("[Valm Dex] Final UI settle failed: " .. tostring(SettleResult)) end
-				end
 			end
-			intro.SetProgress("Complete",1)
-			Lib.FastWait(0.8)
-			pcall(intro.Close)
-			if type(Main.ReleaseStartupDexGuis) == "function" then pcall(Main.ReleaseStartupDexGuis) end
-			while not Main.MainGui do
-				Lib.FastWait(0.1)
-			end
-			if type(Notices) == "table" then
-				if type(Notices.Queue) == "function" then
-					pcall(Notices.Queue, "Welcome to Valm Dex++!", "da best vex version omagadz??", 4, 4729263385)
-				end
-				if type(Notices.StartBackdoorScan) == "function" then
-					pcall(Notices.StartBackdoorScan)
-				end
-			end
-		end)()
-
+		end)
+		intro.SetProgress("Complete",1)
+		Lib.FastWait(0.15)
+		pcall(intro.Close)
+		if type(Main.ReleaseStartupDexGuis) == "function" then pcall(Main.ReleaseStartupDexGuis) end
 		-- Init window system, create main menu, show explorer and properties
 		Lib.Window.Init()
 		Main.CreateMainGui()
+		local MainGuiReadyDeadline = tick() + 5
+		while not Main.MainGui and tick() < MainGuiReadyDeadline do
+			Lib.FastWait(0.05)
+		end
+		if not Main.MainGui then
+			warn("[Valm Dex] Main GUI did not report ready after CreateMainGui")
+		end
+		if type(Main.ShowVersionChangelog) == "function" then
+			local ChangelogSuccess, ChangelogError = pcall(Main.ShowVersionChangelog)
+			if not ChangelogSuccess then warn("[Valm Dex] Changelog display failed: " .. tostring(ChangelogError)) end
+		end
+		if type(Notices) == "table" then
+			if type(Notices.Queue) == "function" then
+				pcall(Notices.Queue, "Welcome to Valm Dex++!", "da best vex version omagadz??", 4, 4729263385)
+			end
+			if type(Notices.StartBackdoorScan) == "function" then
+				pcall(Notices.StartBackdoorScan)
+			end
+		end
 		Main.ApplyFullInterfaceTheme()
 		Explorer.Window:Show({Align = "right", Pos = 1, Size = 0.5, Silent = true})
 		Properties.Window:Show({Align = "right", Pos = 2, Size = 0.5, Silent = true})
@@ -38086,10 +43187,10 @@ return {
  
 ]]
  
-if not isfolder("dex")         then makefolder("dex")         end
-if not isfolder("dex/plugins") then makefolder("dex/plugins") end
+if not isfolder("VD")         then makefolder("VD")         end
+if not isfolder("VD/plugins") then makefolder("VD/plugins") end
  
-writefile("dex/plugins/RemoteSpy.lua", plugin_src)
+writefile("VD/plugins/RemoteSpy.lua", plugin_src)
 
 end
 
@@ -38188,7 +43289,7 @@ local function ExecWarn(ExecName, OnProceed)
 		Proceeded = true
 		ProceedButton.Active = false
 		ProceedButton.AutoButtonColor = false
-		ProceedButton.Text = "Proceeding..."
+		ProceedButton.Text = "Proceeding.."
 		ScreenGui:Destroy()
 		OnProceed()
 	end)
