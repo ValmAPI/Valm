@@ -1,5 +1,5 @@
 local UniversalSynSaveInstanceCredits = "UniversalSynSaveInstance https://discord.gg/wx4ThpAsmw"
-local UniversalSynSaveInstanceLicense = "https://github.com/luau/UniversalSynSaveInstance/blob/main/LICENSE"
+local UniversalSynSaveInstanceLicense = "https://github.com/rbxlx/UniversalSynSaveInstance/blob/main/LICENSE"
 
 local Params = {
     RepoURL = "https://raw.githubusercontent.com/luau/UniversalSynSaveInstance/main/",
@@ -11,6 +11,10 @@ local Params = {
 
 local CachePath = Params.CacheFolder .. Params.USSI .. Params.Extension
 local Loadstring = loadstring
+if type(Loadstring) ~= "function" and type(getgenv) == "function" then
+    local GlobalEnv = getgenv()
+    Loadstring = type(GlobalEnv) == "table" and GlobalEnv.loadstring or nil
+end
 
 local function CompileSource(Source)
     if type(Source) ~= "string" or Source == "" then
