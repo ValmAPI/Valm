@@ -12,8 +12,8 @@ local Params = {
 local CachePath = Params.CacheFolder .. Params.USSI .. Params.Extension
 local Loadstring = loadstring
 if type(Loadstring) ~= "function" and type(getgenv) == "function" then
-    local GlobalEnv = getgenv()
-    Loadstring = type(GlobalEnv) == "table" and GlobalEnv.loadstring or nil
+    local GlobalEnvironment = getgenv()
+    Loadstring = type(GlobalEnvironment) == "table" and GlobalEnvironment.loadstring or nil
 end
 
 local function CompileSource(Source)
@@ -62,12 +62,77 @@ local SynSaveInstance = SynSaveChunk()
 assert(type(SynSaveInstance) == "function", "UniversalSynSaveInstance did not return a save function")
 assert(UniversalSynSaveInstanceCredits ~= "" and UniversalSynSaveInstanceLicense ~= "")
 
-local function IsGoodReconstructedSource(Source)
+local function GetGlobalEnvironment()
+    if type(getgenv) == "function" then
+        local Success, Environment = pcall(getgenv)
+        if Success and type(Environment) == "table" then
+            return Environment
+        end
+    end
+    return _G
+end
+
+local function IsScriptInstance(Object)
+    local ClassName
+    local Success = pcall(function()
+        ClassName = Object.ClassName
+    end)
+    return Success and (ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript"), ClassName
+end
+
+local function GetServerRoot(Object)
+    local Current = Object
+    local Depth = 0
+    while Current and Current ~= game and Depth < 128 do
+        local Parent
+        local Name
+        local Success = pcall(function()
+            Parent = Current.Parent
+            Name = Current.Name
+        end)
+        if not Success then
+            return nil
+        end
+        if Parent == game and (Name == "ServerScriptService" or Name == "ServerStorage") then
+            return Name
+        end
+        Current = Parent
+        Depth = Depth + 1
+    end
+    return nil
+end
+
+local function IsServerScript(Object, ClassName)
+    local ServerRoot = GetServerRoot(Object)
+    if ServerRoot then
+        return true
+    end
+    if ClassName == "Script" then
+        local RunContext
+        pcall(function()
+            RunContext = Object.RunContext
+        end)
+        if RunContext == Enum.RunContext.Client then
+            return false
+        end
+        return true
+    end
+    return false
+end
+
+local function GetAttribute(Object, Name)
+    local Success, Value = pcall(function()
+        return Object:GetAttribute(Name)
+    end)
+    return Success and Value or nil
+end
+
+local function IsValidReconstructedSource(Source)
     if type(Source) ~= "string" or not Source:match("%S") then
         return false
     end
     local FirstLine = string.lower((Source:gsub("^%s+", ""):match("^[^\r\n]*") or ""))
-    local BadStarts = {
+    local InvalidFirstLines = {
         "^%-%-%s*ignored%s*$",
         "^%-%-%s*server scripts can not be decompiled",
         "^%-%-%s*decompiling is disabled",
@@ -79,9 +144,10 @@ local function IsGoodReconstructedSource(Source)
         "^%-%-%s*unknown luau opcode",
         "^%-%-%s*unknown opcode",
         "^%-%-%s*invalid opcode",
-        "^%-%-%s*unable to decompile"
+        "^%-%-%s*unable to decompile",
+        "^%-%-%s*source unavailable"
     }
-    for _, Pattern in ipairs(BadStarts) do
+    for _, Pattern in ipairs(InvalidFirstLines) do
         if FirstLine:match(Pattern) then
             return false
         end
@@ -89,18 +155,50 @@ local function IsGoodReconstructedSource(Source)
     return true
 end
 
-local function CacheReconstructedSources(Options)
-    local GlobalEnvironment = _G
-    if type(getgenv) == "function" then
-        local EnvironmentSuccess, EnvironmentResult = pcall(getgenv)
-        if EnvironmentSuccess and type(EnvironmentResult) == "table" then
-            GlobalEnvironment = EnvironmentResult
+local function ReadReconstructedSource(Object)
+    if GetAttribute(Object, "ValmReconstructed") ~= true or GetAttribute(Object, "ValmSourceRecovered") ~= true then
+        return nil
+    end
+    local Source
+    local ReadSuccess = pcall(function()
+        Source = Object.Source
+    end)
+    if ReadSuccess and IsValidReconstructedSource(Source) then
+        return Source
+    end
+    local Backup
+    local BackupSuccess = pcall(function()
+        Backup = Object:FindFirstChild("__ValmReconstructedSource")
+    end)
+    if BackupSuccess and Backup then
+        local Value
+        local ValueSuccess = pcall(function()
+            Value = Backup.Value
+        end)
+        if ValueSuccess and IsValidReconstructedSource(Value) then
+            return Value
         end
     end
-    if type(GlobalEnvironment) ~= "table" then
-        return function() end, 0
-    end
+    return nil
+end
 
+local function AddIgnore(DecompileIgnore, SeenIgnore, Object)
+    if Object == nil or SeenIgnore[Object] then
+        return
+    end
+    SeenIgnore[Object] = true
+    DecompileIgnore[#DecompileIgnore + 1] = Object
+end
+
+local function IsWholeServiceEntry(Entry, ServerScriptService, ServerStorage)
+    if Entry == "ServerScriptService" or Entry == "ServerStorage" then
+        return true
+    end
+    return Entry == ServerScriptService or Entry == ServerStorage
+end
+
+local function CacheReconstructedScripts(Options)
+    local GlobalEnvironment = GetGlobalEnvironment()
     local OriginalScriptCache = GlobalEnvironment.scriptcache
     local ScriptCache = OriginalScriptCache
     if type(ScriptCache) ~= "table" then
@@ -109,64 +207,89 @@ local function CacheReconstructedSources(Options)
     end
 
     local PreviousValues = {}
+    local PreviousValueSeen = {}
+    local SeenObjects = {}
+    local CachedObjects = {}
     local CachedCount = 0
-    local Seen = {}
+    local IgnoredServerCount = 0
+    local DecompileRequested = Options.Decompile ~= false
+    local DecompileIgnore = {}
+    local SeenIgnore = {}
+    local ServerScriptService = game:FindFirstChild("ServerScriptService")
+    local ServerStorage = game:FindFirstChild("ServerStorage")
 
-    local function CacheObject(Object)
-        if Object == nil or Seen[Object] then
-            return
-        end
-        Seen[Object] = true
-
-        local ClassName = nil
-        pcall(function()
-            ClassName = Object.ClassName
-        end)
-
-        if ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript" then
-            local Source = nil
-            pcall(function()
-                Source = Object.Source
-            end)
-
-            if not IsGoodReconstructedSource(Source) then
-                local Backup = nil
-                pcall(function()
-                    Backup = Object:FindFirstChild("__ValmReconstructedSource")
-                end)
-                if Backup then
-                    pcall(function()
-                        Source = Backup.Value
-                    end)
-                end
-            end
-
-            if IsGoodReconstructedSource(Source) then
-                PreviousValues[#PreviousValues + 1] = {
-                    Object = Object,
-                    Value = ScriptCache[Object]
-                }
-                ScriptCache[Object] = Source
-                CachedCount = CachedCount + 1
-            end
-        end
-
-        local Children = nil
-        pcall(function()
-            Children = Object:GetChildren()
-        end)
-        if type(Children) == "table" then
-            for _, Child in ipairs(Children) do
-                CacheObject(Child)
+    if type(Options.DecompileIgnore) == "table" then
+        for _, Entry in ipairs(Options.DecompileIgnore) do
+            if not IsWholeServiceEntry(Entry, ServerScriptService, ServerStorage) then
+                DecompileIgnore[#DecompileIgnore + 1] = Entry
+                SeenIgnore[Entry] = true
             end
         end
     end
 
-    local ExtraInstances = Options.ExtraInstances
-    if type(ExtraInstances) == "table" then
-        for _, ExtraInstance in ipairs(ExtraInstances) do
-            CacheObject(ExtraInstance)
+    local function Visit(Object)
+        if Object == nil or SeenObjects[Object] then
+            return
         end
+        SeenObjects[Object] = true
+
+        local IsScript, ClassName = IsScriptInstance(Object)
+        if IsScript then
+            local Source = ReadReconstructedSource(Object)
+            if Source then
+                if not PreviousValueSeen[Object] then
+                    PreviousValueSeen[Object] = true
+                    PreviousValues[#PreviousValues + 1] = {
+                        Object = Object,
+                        Value = ScriptCache[Object]
+                    }
+                end
+                ScriptCache[Object] = Source
+                CachedObjects[Object] = true
+                CachedCount = CachedCount + 1
+            elseif not DecompileRequested or IsServerScript(Object, ClassName) then
+                AddIgnore(DecompileIgnore, SeenIgnore, Object)
+                if IsServerScript(Object, ClassName) then
+                    IgnoredServerCount = IgnoredServerCount + 1
+                end
+            end
+        end
+
+        local Children
+        local ChildrenSuccess = pcall(function()
+            Children = Object:GetChildren()
+        end)
+        if ChildrenSuccess and type(Children) == "table" then
+            for _, Child in ipairs(Children) do
+                Visit(Child)
+            end
+        end
+    end
+
+    local RootObject = Options.Object
+    if RootObject == nil or RootObject == game then
+        Visit(game)
+    else
+        Visit(RootObject)
+    end
+
+    if type(Options.ExtraInstances) == "table" then
+        for _, ExtraInstance in ipairs(Options.ExtraInstances) do
+            Visit(ExtraInstance)
+        end
+    end
+
+    if CachedCount > 0 then
+        Options.Decompile = true
+        Options.ScriptsClasses = {"Script", "LocalScript", "ModuleScript"}
+        Options.DecompileIgnore = DecompileIgnore
+        Options.scriptcache = true
+        Options.DecompileJobless = false
+    elseif not DecompileRequested then
+        Options.Decompile = false
+        Options.DecompileIgnore = DecompileIgnore
+    else
+        Options.DecompileIgnore = DecompileIgnore
     end
 
     local function RestoreCache()
@@ -178,7 +301,7 @@ local function CacheReconstructedSources(Options)
         end
     end
 
-    return RestoreCache, CachedCount
+    return RestoreCache, CachedCount, IgnoredServerCount
 end
 
 return function(Options)
@@ -187,17 +310,10 @@ return function(Options)
         Options.ShowStatus = true
     end
 
-    local RestoreCache = function() end
-    if Options.ValmReconstructedSourceExport == true then
-        Options.Decompile = true
-        Options.DecompileJobless = true
-        Options.DecompileIgnore = {}
-        Options.ScriptsClasses = {"LocalScript", "ModuleScript", "Script"}
-        RestoreCache = CacheReconstructedSources(Options)
-    end
-
+    local RestoreCache, CachedCount, IgnoredServerCount = CacheReconstructedScripts(Options)
     local SaveSuccess, SaveResult = pcall(SynSaveInstance, Options)
     RestoreCache()
+
     if not SaveSuccess then
         error(SaveResult, 0)
     end
