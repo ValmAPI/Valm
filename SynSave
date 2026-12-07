@@ -1,1 +1,67 @@
+local UniversalSynSaveInstanceCredits = "UniversalSynSaveInstance https://discord.gg/wx4ThpAsmw"
+local UniversalSynSaveInstanceLicense = "https://github.com/luau/UniversalSynSaveInstance/blob/main/LICENSE"
 
+local Params = {
+    RepoURL = "https://raw.githubusercontent.com/luau/UniversalSynSaveInstance/main/",
+    BackupURL = "https://codeberg.org/phoriah/UniversalSynSaveInstance/raw/branch/main/",
+    USSI = "saveinstance",
+    Extension = ".luau",
+    CacheFolder = "ussi_cache/"
+}
+
+local CachePath = Params.CacheFolder .. Params.USSI .. Params.Extension
+local Loadstring = loadstring
+
+local function CompileSource(Source)
+    if type(Source) ~= "string" or Source == "" then
+        return nil
+    end
+    local CompileSuccess, Compiled = pcall(Loadstring, Source, Params.USSI)
+    if CompileSuccess and type(Compiled) == "function" then
+        return Compiled
+    end
+    return nil
+end
+
+local function FetchSource(BaseURL)
+    local DownloadSuccess, Source = pcall(function()
+        return game:HttpGet(BaseURL .. Params.USSI .. Params.Extension, true)
+    end)
+    if not DownloadSuccess or type(Source) ~= "string" or Source == "" then
+        return nil, nil
+    end
+    return CompileSource(Source), Source
+end
+
+local SynSaveChunk, SynSaveSource = FetchSource(Params.RepoURL)
+if not SynSaveChunk then
+    SynSaveChunk, SynSaveSource = FetchSource(Params.BackupURL)
+end
+
+if SynSaveChunk and type(makefolder) == "function" and type(writefile) == "function" then
+    task.spawn(function()
+        pcall(makefolder, Params.CacheFolder)
+        pcall(writefile, CachePath, SynSaveSource)
+    end)
+end
+
+if not SynSaveChunk and type(readfile) == "function" then
+    local CacheSuccess, CachedSource = pcall(readfile, CachePath)
+    if CacheSuccess then
+        SynSaveChunk = CompileSource(CachedSource)
+    end
+end
+
+assert(type(SynSaveChunk) == "function", "Failed to load UniversalSynSaveInstance")
+
+local SynSaveInstance = SynSaveChunk()
+assert(type(SynSaveInstance) == "function", "UniversalSynSaveInstance did not return a save function")
+assert(UniversalSynSaveInstanceCredits ~= "" and UniversalSynSaveInstanceLicense ~= "")
+
+return function(Options)
+    Options = type(Options) == "table" and Options or {}
+    if Options.ShowStatus == nil then
+        Options.ShowStatus = true
+    end
+    return SynSaveInstance(Options)
+end
