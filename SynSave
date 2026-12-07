@@ -94,7 +94,12 @@ local function GetServerRoot(Object)
             return nil
         end
         if Name == "ServerScriptService" or Name == "ServerStorage" then
-            if Parent == game or GetAttribute(Current, "ValmCopyGameService") == true or GetAttribute(Current, "ValmOriginalService") == Name then
+            local IsCopyService = false
+            pcall(function()
+                IsCopyService = Current:GetAttribute("ValmCopyGameService") == true
+                    or Current:GetAttribute("ValmOriginalService") == Name
+            end)
+            if Parent == game or IsCopyService then
                 return Name
             end
         end
