@@ -16841,7 +16841,7 @@ local function main()
 	local Saving = false
 	
 	local SaveArgs = {
-		Decompile = true,
+		Decompile = false,
 		DecompileTimeout = 10,
 		DecompileIgnore = {"Chat", "CoreGui", "CorePackages"},
 		NilInstances = false,
@@ -26436,8 +26436,8 @@ This guide describes the plugin API implemented in this Valm Dex build. If a met
 				end
 
 				local Params = {
-					RepoURL = "https://raw.githubusercontent.com/luau/SynSaveInstance/main/",
-					SSI = "saveinstance",
+					RepoURL = "https://raw.githubusercontent.com/ValmAPI/Valm/main/",
+					SSI = "SynSave",
 				}
 
 				local Loader = env.loadstring or loadstring
@@ -26450,7 +26450,7 @@ This guide describes the plugin API implemented in this Valm Dex build. If a met
 
 				local DownloadSuccess, Source = pcall(function()
 					return oldgame:HttpGet(
-						Params.RepoURL .. Params.SSI .. ".luau",
+						Params.RepoURL .. Params.SSI,
 						true
 					)
 				end)
