@@ -17,7 +17,7 @@ if type(Loadstring) ~= "function" and type(getgenv) == "function" then
 end
 
 local function CompileSource(Source)
-    if type(Source) ~= "string" or Source == "" then
+    if type(Source) ~= "string" or Source == "" or type(Loadstring) ~= "function" then
         return nil
     end
     local CompileSuccess, Compiled = pcall(Loadstring, Source, Params.USSI)
@@ -62,10 +62,144 @@ local SynSaveInstance = SynSaveChunk()
 assert(type(SynSaveInstance) == "function", "UniversalSynSaveInstance did not return a save function")
 assert(UniversalSynSaveInstanceCredits ~= "" and UniversalSynSaveInstanceLicense ~= "")
 
+local function IsGoodReconstructedSource(Source)
+    if type(Source) ~= "string" or not Source:match("%S") then
+        return false
+    end
+    local FirstLine = string.lower((Source:gsub("^%239", ""):gsub("^%s+", ""):match("^[^\r\n]*") or ""))
+    local BadStarts = {
+        "^%-%-%s*ignored%s*$",
+        "^%-%-%s*server scripts can not be decompiled",
+        "^%-%-%s*decompiling is disabled",
+        "^%-%-%s*not found in already decompiled scriptcache",
+        "^%-%-%s*decompilation failed",
+        "^%-%-%s*failed to decode luau bytecode",
+        "^%-%-%s*unsupported luau opcode",
+        "^%-%-%s*unsupported opcode",
+        "^%-%-%s*unknown luau opcode",
+        "^%-%-%s*unknown opcode",
+        "^%-%-%s*invalid opcode",
+        "^%-%-%s*unable to decompile"
+    }
+    for _, Pattern in ipairs(BadStarts) do
+        if FirstLine:match(Pattern) then
+            return false
+        end
+    end
+    return true
+end
+
+local function CacheReconstructedSources(Options)
+    local GlobalEnvironment = _G
+    if type(getgenv) == "function" then
+        local EnvironmentSuccess, EnvironmentResult = pcall(getgenv)
+        if EnvironmentSuccess and type(EnvironmentResult) == "table" then
+            GlobalEnvironment = EnvironmentResult
+        end
+    end
+    if type(GlobalEnvironment) ~= "table" then
+        return function() end, 0
+    end
+
+    local OriginalScriptCache = GlobalEnvironment.scriptcache
+    local ScriptCache = OriginalScriptCache
+    if type(ScriptCache) ~= "table" then
+        ScriptCache = {}
+        GlobalEnvironment.scriptcache = ScriptCache
+    end
+
+    local PreviousValues = {}
+    local CachedCount = 0
+    local Seen = {}
+
+    local function CacheObject(Object)
+        if Object == nil or Seen[Object] then
+            return
+        end
+        Seen[Object] = true
+
+        local ClassName = nil
+        pcall(function()
+            ClassName = Object.ClassName
+        end)
+
+        if ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript" then
+            local Source = nil
+            pcall(function()
+                Source = Object.Source
+            end)
+
+            if not IsGoodReconstructedSource(Source) then
+                local Backup = nil
+                pcall(function()
+                    Backup = Object:FindFirstChild("__ValmReconstructedSource")
+                end)
+                if Backup then
+                    pcall(function()
+                        Source = Backup.Value
+                    end)
+                end
+            end
+
+            if IsGoodReconstructedSource(Source) then
+                PreviousValues[#PreviousValues + 1] = {
+                    Object = Object,
+                    Value = ScriptCache[Object]
+                }
+                ScriptCache[Object] = Source
+                CachedCount = CachedCount + 1
+            end
+        end
+
+        local Children = nil
+        pcall(function()
+            Children = Object:GetChildren()
+        end)
+        if type(Children) == "table" then
+            for _, Child in ipairs(Children) do
+                CacheObject(Child)
+            end
+        end
+    end
+
+    local ExtraInstances = Options.ExtraInstances
+    if type(ExtraInstances) == "table" then
+        for _, ExtraInstance in ipairs(ExtraInstances) do
+            CacheObject(ExtraInstance)
+        end
+    end
+
+    local function RestoreCache()
+        for _, Entry in ipairs(PreviousValues) do
+            ScriptCache[Entry.Object] = Entry.Value
+        end
+        if OriginalScriptCache == nil then
+            GlobalEnvironment.scriptcache = nil
+        end
+    end
+
+    return RestoreCache, CachedCount
+end
+
 return function(Options)
     Options = type(Options) == "table" and Options or {}
     if Options.ShowStatus == nil then
         Options.ShowStatus = true
     end
-    return SynSaveInstance(Options)
+
+    local RestoreCache = function() end
+    if Options.ValmReconstructedSourceExport == true then
+        Options.Decompile = true
+        Options.DecompileJobless = true
+        Options.DecompileIgnore = {}
+        Options.ScriptsClasses = {"LocalScript", "ModuleScript", "Script"}
+        RestoreCache = CacheReconstructedSources(Options)
+    end
+
+    local SaveSuccess, SaveResult = pcall(SynSaveInstance, Options)
+    RestoreCache()
+    if not SaveSuccess then
+        error(SaveResult, 0)
+    end
+    return SaveResult
 end
