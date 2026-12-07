@@ -204,6 +204,67 @@ local function IsWholeServiceEntry(Entry, ServerScriptService, ServerStorage)
     return Entry == ServerScriptService or Entry == ServerStorage
 end
 
+local function PrepareReconstructedInstances(Options)
+    local OriginalParents = {}
+    local ExtraInstances = Options.ExtraInstances
+    if type(ExtraInstances) ~= "table" then
+        return function() end
+    end
+
+    for _, ExtraRoot in ipairs(ExtraInstances) do
+        local RootChildren
+        local RootReadSuccess = pcall(function()
+            RootChildren = ExtraRoot:GetChildren()
+        end)
+        if RootReadSuccess and type(RootChildren) == "table" then
+            for _, ServiceFolder in ipairs(RootChildren) do
+                local IsValmService = GetAttribute(ServiceFolder, "ValmCopyGameService") == true
+                local ServiceName = GetAttribute(ServiceFolder, "ValmOriginalService")
+                if IsValmService and (ServiceName == "ServerScriptService" or ServiceName == "ServerStorage") then
+                    local Service
+                    local ServiceSuccess = pcall(function()
+                        Service = game:GetService(ServiceName)
+                    end)
+                    if ServiceSuccess and Service then
+                        local ServiceChildren
+                        local ChildrenSuccess = pcall(function()
+                            ServiceChildren = ServiceFolder:GetChildren()
+                        end)
+                        if ChildrenSuccess and type(ServiceChildren) == "table" then
+                            for _, Child in ipairs(ServiceChildren) do
+                                local OriginalParent = Child.Parent
+                                local MoveSuccess = pcall(function()
+                                    Child.Parent = Service
+                                end)
+                                if MoveSuccess and Child.Parent == Service then
+                                    OriginalParents[#OriginalParents + 1] = {
+                                        Object = Child,
+                                        Parent = OriginalParent
+                                    }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local Restored = false
+    return function()
+        if Restored then
+            return
+        end
+        Restored = true
+        for Index = #OriginalParents, 1, -1 do
+            local Entry = OriginalParents[Index]
+            pcall(function()
+                Entry.Object.Parent = Entry.Parent
+            end)
+        end
+    end
+end
+
 local function CacheReconstructedScripts(Options)
     local GlobalEnvironment = GetGlobalEnvironment()
     local OriginalScriptCache = GlobalEnvironment.scriptcache
@@ -337,9 +398,11 @@ return function(Options)
         Options.ShowStatus = true
     end
 
+    local RestoreParents = PrepareReconstructedInstances(Options)
     local RestoreCache, CachedCount, IgnoredServerCount = CacheReconstructedScripts(Options)
     local SaveSuccess, SaveResult = pcall(SynSaveInstance, Options)
     RestoreCache()
+    RestoreParents()
 
     if not SaveSuccess then
         error(SaveResult, 0)
