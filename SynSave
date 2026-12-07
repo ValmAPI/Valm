@@ -222,6 +222,8 @@ local function CacheReconstructedScripts(Options)
     local DecompileRequested = Options.Decompile ~= false
     local DecompileIgnore = {}
     local SeenIgnore = {}
+    local IgnoreList = {}
+    local SeenIgnoredChildren = {}
     local ServerScriptService = game:FindFirstChild("ServerScriptService")
     local ServerStorage = game:FindFirstChild("ServerStorage")
 
@@ -243,6 +245,14 @@ local function CacheReconstructedScripts(Options)
         local IsScript, ClassName = IsScriptInstance(Object)
         if IsScript then
             local Source = ReadReconstructedSource(Object)
+            local Backup
+            pcall(function()
+                Backup = Object:FindFirstChild("__ValmReconstructedSource")
+            end)
+            if Backup and GetAttribute(Backup, "ValmReconstructedSourceBackup") == true and not SeenIgnoredChildren[Backup] then
+                SeenIgnoredChildren[Backup] = true
+                IgnoreList[#IgnoreList + 1] = Backup
+            end
             if Source then
                 if not PreviousValueSeen[Object] then
                     PreviousValueSeen[Object] = true
@@ -284,6 +294,16 @@ local function CacheReconstructedScripts(Options)
         for _, ExtraInstance in ipairs(Options.ExtraInstances) do
             Visit(ExtraInstance)
         end
+    end
+
+    if type(Options.IgnoreList) == "table" then
+        for _, Entry in ipairs(Options.IgnoreList) do
+            IgnoreList[#IgnoreList + 1] = Entry
+        end
+    end
+
+    if #IgnoreList > 0 then
+        Options.IgnoreList = IgnoreList
     end
 
     if CachedCount > 0 then
