@@ -1,34 +1,41 @@
 # Valm Modules
 
-This folder contains the standalone decompiler and reconstruction modules.
+This folder contains the standalone Valm Decompiler distribution.
 
 ## Files
 
-- `ValmDecompiler.lua`: readable copy of the current standalone Valm Decompiler source.
-- `ValmDecompiler.min.lua`: whitespace/comment-minified build of the same source. Its executable token stream is checked against the readable source during packaging.
-- `ValmSV.lua`: standalone SSS reconstruction module.
-- `ValmSV.Integration.lua`: example host integration.
+- `ValmDecompiler.lua`: canonical readable source.
+- `ValmDecompiler.min.lua`: generated compressed build of the readable source. Regenerate it from `ValmDecompiler.lua`; do not edit it independently.
+- `manifest.json`: module distribution metadata.
 
-The original `ValmX/ValmDecompiler` path remains in place for existing integrations. The new folder is an organized distribution copy.
+The legacy `ValmX/ValmDecompiler` path remains available as a compatibility loader. It fetches and returns the canonical module from this folder, so the full implementation is stored only once.
+
+The SSS reconstruction source and integration example are maintained in the repository's `SSS Reconstruction/` folder. Their duplicate copies have been removed from this folder.
 
 ## Loading
 
-Readable:
+Readable source:
 
 ~~~lua
-local ValmDecompiler = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/ValM/main/ValmX/Modules/ValmDecompiler.lua"))()
+local ValmDecompiler = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/Valm/main/ValmX/Modules/ValmDecompiler.lua"))()
 ~~~
 
-Compressed:
+Compressed distribution build:
 
 ~~~lua
-local ValmDecompiler = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/ValM/main/ValmX/Modules/ValmDecompiler.min.lua"))()
+local ValmDecompiler = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/Valm/main/ValmX/Modules/ValmDecompiler.min.lua"))()
+~~~
+
+Legacy compatibility path:
+
+~~~lua
+local ValmDecompiler = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/Valm/main/ValmX/ValmDecompiler"))()
 ~~~
 
 SSS reconstruction:
 
 ~~~lua
-local ValmSV = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/ValM/main/SSS%20Reconstruction/ValmSV"))()
+local ValmSV = loadstring(game:HttpGet("https://raw.githubusercontent.com/ValmAPI/Valm/main/SSS%20Reconstruction/ValmSV"))()
 local Result, ErrorMessage = ValmSV.Run({
     Game = game,
     Decompile = decompile,
