@@ -234,7 +234,7 @@ Valm Decompiler is part of the Valm project. Retain the project name and attribu
 
 `Modules/ValmDecompiler.lua` is the canonical readable source. `Modules/ValmDecompiler.min.lua` is the generated compressed build from that source and is retained as a distribution artifact. The legacy `ValmX/ValmDecompiler` URL is now a small compatibility loader that fetches the canonical source instead of storing a second full copy.
 
-The standalone `ValmSV` reconstruction module and its host integration live only in `SSS Reconstruction/`. Duplicate mirrors under `ValmX/Modules/` have been removed.
+The standalone `ValmSV` reconstruction module and its host integration live only in `SSS Reconstruction/`. The old paths under `ValmX/Modules/` remain as small compatibility loaders, but the full source is maintained only in `SSS Reconstruction/`.
 
 - `Modules/ValmDecompiler.lua` — canonical readable source.
 - `Modules/ValmDecompiler.min.lua` — generated compressed build.
