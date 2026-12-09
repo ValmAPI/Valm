@@ -777,6 +777,44 @@ local function VDecomp(ScriptInstance)
     SetStatus("LastBytecodeDiagnostics", Api.LastBytecodeDiagnostics)
     return DecompiledSource
 end
+local function EncodeBase64(Bytecode)
+    local Base64Encoder
+    if type(crypt) == "table" then
+        Base64Encoder = crypt.base64encode or crypt.base64_encode
+        if type(Base64Encoder) ~= "function" and type(crypt.base64) == "table" then
+            Base64Encoder = crypt.base64.encode
+        end
+    end
+    if type(Base64Encoder) ~= "function" and type(base64) == "table" then
+        Base64Encoder = base64.encode
+    end
+    if type(Base64Encoder) ~= "function" then
+        Base64Encoder = base64_encode or base64encode
+    end
+    if type(Base64Encoder) == "function" then
+        local EncodeSuccess, EncodeResult = pcall(Base64Encoder, Bytecode)
+        if EncodeSuccess and type(EncodeResult) == "string" and EncodeResult ~= "" then
+            return EncodeResult
+        end
+    end
+    local Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local EncodedParts = {}
+    for Index = 1, #Bytecode, 3 do
+        local First = string.byte(Bytecode, Index) or 0
+        local Second = string.byte(Bytecode, Index + 1)
+        local Third = string.byte(Bytecode, Index + 2)
+        local Value = First * 65536 + (Second or 0) * 256 + (Third or 0)
+        local FirstIndex = math.floor(Value / 262144) % 64 + 1
+        local SecondIndex = math.floor(Value / 4096) % 64 + 1
+        local ThirdIndex = math.floor(Value / 64) % 64 + 1
+        local FourthIndex = Value % 64 + 1
+        EncodedParts[#EncodedParts + 1] = Alphabet:sub(FirstIndex, FirstIndex)
+        EncodedParts[#EncodedParts + 1] = Alphabet:sub(SecondIndex, SecondIndex)
+        EncodedParts[#EncodedParts + 1] = Second and Alphabet:sub(ThirdIndex, ThirdIndex) or "="
+        EncodedParts[#EncodedParts + 1] = Third and Alphabet:sub(FourthIndex, FourthIndex) or "="
+    end
+    return table.concat(EncodedParts)
+end
 local function LunaUXDecompile(ScriptInstance, RequestFunction, GetBytecode)
     local function AddRequest(Candidate)
         if type(RequestFunction) ~= "function" and type(Candidate) == "function" then
@@ -812,50 +850,7 @@ local function LunaUXDecompile(ScriptInstance, RequestFunction, GetBytecode)
         return nil, "LunaUX received empty script bytecode"
     end
 
-    local EncodedBytecode
-    local Base64Encoder
-
-    if type(crypt) == "table" then
-        Base64Encoder = crypt.base64encode or crypt.base64_encode
-        if type(Base64Encoder) ~= "function" and type(crypt.base64) == "table" then
-            Base64Encoder = crypt.base64.encode
-        end
-    end
-
-    if type(Base64Encoder) ~= "function" and type(base64) == "table" then
-        Base64Encoder = base64.encode
-    end
-
-    if type(Base64Encoder) ~= "function" then
-        Base64Encoder = base64_encode or base64encode
-    end
-
-    if type(Base64Encoder) == "function" then
-        local EncodeSuccess, EncodeResult = pcall(Base64Encoder, Bytecode)
-        if EncodeSuccess and type(EncodeResult) == "string" and EncodeResult ~= "" then
-            EncodedBytecode = EncodeResult
-        end
-    end
-
-    if not EncodedBytecode then
-        local Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        local EncodedParts = {}
-        for Index = 1, #Bytecode, 3 do
-            local First = string.byte(Bytecode, Index) or 0
-            local Second = string.byte(Bytecode, Index + 1)
-            local Third = string.byte(Bytecode, Index + 2)
-            local Value = First * 65536 + (Second or 0) * 256 + (Third or 0)
-            local FirstIndex = math.floor(Value / 262144) % 64 + 1
-            local SecondIndex = math.floor(Value / 4096) % 64 + 1
-            local ThirdIndex = math.floor(Value / 64) % 64 + 1
-            local FourthIndex = Value % 64 + 1
-            EncodedParts[#EncodedParts + 1] = Alphabet:sub(FirstIndex, FirstIndex)
-            EncodedParts[#EncodedParts + 1] = Alphabet:sub(SecondIndex, SecondIndex)
-            EncodedParts[#EncodedParts + 1] = Second and Alphabet:sub(ThirdIndex, ThirdIndex) or "="
-            EncodedParts[#EncodedParts + 1] = Third and Alphabet:sub(FourthIndex, FourthIndex) or "="
-        end
-        EncodedBytecode = table.concat(EncodedParts)
-    end
+    local EncodedBytecode = EncodeBase64(Bytecode)
 
     local HttpOK, HttpService = pcall(function()
         return game:GetService("HttpService")
@@ -948,47 +943,7 @@ local function LuaExpert(ScriptInstance, RequestFunction, GetBytecode)
         return nil, "Lua Expert received empty script bytecode"
     end
 
-    local Base64Encoder
-    if type(crypt) == "table" then
-        Base64Encoder = crypt.base64encode or crypt.base64_encode
-        if type(Base64Encoder) ~= "function" and type(crypt.base64) == "table" then
-            Base64Encoder = crypt.base64.encode
-        end
-    end
-    if type(Base64Encoder) ~= "function" and type(base64) == "table" then
-        Base64Encoder = base64.encode
-    end
-    if type(Base64Encoder) ~= "function" then
-        Base64Encoder = base64_encode or base64encode
-    end
-
-    local EncodedBytecode
-    if type(Base64Encoder) == "function" then
-        local EncodeSuccess, EncodeResult = pcall(Base64Encoder, Bytecode)
-        if EncodeSuccess and type(EncodeResult) == "string" and EncodeResult ~= "" then
-            EncodedBytecode = EncodeResult
-        end
-    end
-
-    if not EncodedBytecode then
-        local Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        local EncodedParts = {}
-        for Index = 1, #Bytecode, 3 do
-            local First = string.byte(Bytecode, Index) or 0
-            local Second = string.byte(Bytecode, Index + 1)
-            local Third = string.byte(Bytecode, Index + 2)
-            local Value = First * 65536 + (Second or 0) * 256 + (Third or 0)
-            local FirstIndex = math.floor(Value / 262144) % 64 + 1
-            local SecondIndex = math.floor(Value / 4096) % 64 + 1
-            local ThirdIndex = math.floor(Value / 64) % 64 + 1
-            local FourthIndex = Value % 64 + 1
-            EncodedParts[#EncodedParts + 1] = Alphabet:sub(FirstIndex, FirstIndex)
-            EncodedParts[#EncodedParts + 1] = Alphabet:sub(SecondIndex, SecondIndex)
-            EncodedParts[#EncodedParts + 1] = Second and Alphabet:sub(ThirdIndex, ThirdIndex) or "="
-            EncodedParts[#EncodedParts + 1] = Third and Alphabet:sub(FourthIndex, FourthIndex) or "="
-        end
-        EncodedBytecode = table.concat(EncodedParts)
-    end
+    local EncodedBytecode = EncodeBase64(Bytecode)
 
     local HttpSuccess, HttpService = pcall(function()
         return game:GetService("HttpService")
