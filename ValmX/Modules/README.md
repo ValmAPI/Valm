@@ -10,7 +10,7 @@ This folder contains the standalone Valm Decompiler distribution.
 
 The legacy `ValmX/ValmDecompiler` path remains available as a compatibility loader. It fetches and returns the canonical module from this folder, so the full implementation is stored only once.
 
-The SSS reconstruction source and integration example are maintained in the repository's `SSS Reconstruction/` folder. Their duplicate copies have been removed from this folder.
+The SSS reconstruction source and integration example are maintained in the repository's `SSS Reconstruction/` folder. The old paths in this folder remain as small compatibility loaders that fetch those canonical files.
 
 ## Loading
 
