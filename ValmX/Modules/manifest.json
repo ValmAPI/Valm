@@ -1,12 +1,13 @@
 {
   "Name": "Valm Module Distribution",
-  "Version": "1.0.0",
-  "Source": "ValmX/ValmDecompiler",
+  "Version": "1.1.0",
+  "Source": "ValmX/Modules/ValmDecompiler.lua",
   "Files": {
-    "ValmDecompiler.lua": "Readable source mirror",
-    "ValmDecompiler.min.lua": "Token-preserving minified source",
-    "ValmSV.lua": "Standalone SSS reconstruction module",
-    "ValmSV.Integration.lua": "Host integration adapter"
+    "ValmX/Modules/ValmDecompiler.lua": "Canonical readable decompiler source",
+    "ValmX/Modules/ValmDecompiler.min.lua": "Generated token-preserving compressed distribution build",
+    "ValmX/ValmDecompiler": "Legacy compatibility loader",
+    "SSS Reconstruction/ValmSV": "Canonical standalone SSS reconstruction module",
+    "SSS Reconstruction/Integration.lua": "Canonical SSS host integration example"
   },
   "SourceBytes": 104228,
   "MinifiedBytes": 75461,
