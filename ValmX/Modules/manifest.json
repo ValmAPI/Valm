@@ -7,7 +7,9 @@
     "ValmX/Modules/ValmDecompiler.min.lua": "Generated token-preserving compressed distribution build",
     "ValmX/ValmDecompiler": "Legacy compatibility loader",
     "SSS Reconstruction/ValmSV": "Canonical standalone SSS reconstruction module",
-    "SSS Reconstruction/Integration.lua": "Canonical SSS host integration example"
+    "SSS Reconstruction/Integration.lua": "Canonical SSS host integration example",
+    "ValmX/Modules/ValmSV.lua": "Compatibility loader for the canonical SSS reconstruction module",
+    "ValmX/Modules/ValmSV.Integration.lua": "Compatibility loader for the canonical SSS integration example"
   },
   "SourceBytes": 104228,
   "MinifiedBytes": 75461,
