@@ -232,11 +232,13 @@ Valm Decompiler is part of the Valm project. Retain the project name and attribu
 
 ## Organized module distribution
 
-The standalone module is mirrored in `Modules/` with a readable source file and a minified build. The `SSS Reconstruction/` folder contains the standalone `ValmSV` reconstruction module and its integration notes. The original `ValmX/ValmDecompiler` path is retained for compatibility.
+`Modules/ValmDecompiler.lua` is the canonical readable source. `Modules/ValmDecompiler.min.lua` is the generated compressed build from that source and is retained as a distribution artifact. The legacy `ValmX/ValmDecompiler` URL is now a small compatibility loader that fetches the canonical source instead of storing a second full copy.
 
-- `Modules/ValmDecompiler.lua` — readable standalone source.
-- `Modules/ValmDecompiler.min.lua` — compressed build with the same token stream.
-- `Modules/ValmSV.lua` — standalone server-script reconstruction module.
-- `Modules/ValmSV.Integration.lua` — host integration example.
+The standalone `ValmSV` reconstruction module and its host integration live only in `SSS Reconstruction/`. The old paths under `ValmX/Modules/` remain as small compatibility loaders, but the full source is maintained only in `SSS Reconstruction/`.
+
+- `Modules/ValmDecompiler.lua` — canonical readable source.
+- `Modules/ValmDecompiler.min.lua` — generated compressed build.
+- `../SSS Reconstruction/ValmSV` — standalone server-script reconstruction module.
+- `../SSS Reconstruction/Integration.lua` — host integration adapter.
 
 SSS reconstruction only works when the active runtime exposes the relevant script instances and its direct executor `decompile()` function returns source. It does not bypass server/client permissions or modify the authoritative server.
