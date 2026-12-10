@@ -1,6 +1,6 @@
 {
   "Name": "Valm Module Distribution",
-  "Version": "1.1.0",
+  "Version": "1.2.0",
   "Source": "ValmX/Modules/ValmDecompiler.lua",
   "Files": {
     "ValmX/Modules/ValmDecompiler.lua": "Canonical readable decompiler source",
@@ -9,12 +9,20 @@
     "SSS Reconstruction/ValmSV": "Canonical standalone SSS reconstruction module",
     "SSS Reconstruction/Integration.lua": "Canonical SSS host integration example",
     "ValmX/Modules/ValmSV.lua": "Compatibility loader for the canonical SSS reconstruction module",
-    "ValmX/Modules/ValmSV.Integration.lua": "Compatibility loader for the canonical SSS integration example"
+    "ValmX/Modules/ValmSV.Integration.lua": "Compatibility loader for the canonical SSS integration example",
+    "ValmX/Modules/KonstantDecompiler.lua": "Modified Konstant source with explicit bytecode 4-6 capability metadata and graceful parser errors for fallback chaining; licensed under AGPL-3.0",
+    "ValmX/Modules/KONSTANT-LICENSE-AGPL-3.0.txt": "Upstream AGPL-3.0 license required by the Konstant source"
   },
   "SourceBytes": 104228,
   "MinifiedBytes": 75461,
   "ReductionPercent": 27.6,
   "MinifierVerification": "Token stream preserved with numeric-concatenation spacing guard",
   "SSSVersion": "1.0.0",
-  "RuntimeTesting": "Not performed in a Roblox executor"
+  "RuntimeTesting": "Not performed in a Roblox executor",
+  "Konstant": {
+    "Upstream": "https://github.com/verysigmapro/UniversalSynSaveInstance-With-Save-Terrain",
+    "UpstreamArchived": true,
+    "SupportedBytecodeVersions": "4-6",
+    "NewerBytecodeBehavior": "Returns a structured failure so host decompiler providers can continue; does not coerce newer bytecode versions"
+  }
 }
