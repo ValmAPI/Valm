@@ -606,20 +606,15 @@ local function ConstantExpression(Proto, Index, Strings)
     error("Constant type " .. tostring(Constant.Kind) .. " cannot be reconstructed directly", 0)
 end
 local function GetDebugLocalName(Proto, Register, PC, UsedNames, UsePascalCase)
+    local SelectedLocal = nil
     for _, Local in ipairs(Proto.DebugLocals) do
         if Local.Register == Register and Local.StartPC <= PC and Local.EndPC > PC and type(Local.Name) == "string" and Local.Name ~= "" then
-            local Base = UsePascalCase and PascalCase(Local.Name) or (IsIdentifier(Local.Name) and Local.Name or PascalCase(Local.Name))
-            local Name = Base
-            local Suffix = 2
-            while UsedNames[Name] do
-                Name = Base .. tostring(Suffix)
-                Suffix = Suffix + 1
+            if not SelectedLocal or Local.StartPC > SelectedLocal.StartPC or (Local.StartPC == SelectedLocal.StartPC and Local.EndPC < SelectedLocal.EndPC) then
+                SelectedLocal = Local
             end
-            UsedNames[Name] = true
-            return Name
         end
     end
-    local Base = "Local" .. tostring(Register + 1)
+    local Base = SelectedLocal and (UsePascalCase and PascalCase(SelectedLocal.Name) or (IsIdentifier(SelectedLocal.Name) and SelectedLocal.Name or PascalCase(SelectedLocal.Name))) or ("Local" .. tostring(Register + 1))
     local Name = Base
     local Suffix = 2
     while UsedNames[Name] do
@@ -855,135 +850,26 @@ local function AddReadableSpacing(SourceLines)
     return SpacedLines
 end
 local function OptimizeSource(DeclarationNames, SourceLines)
-    local DeclaredNames = {}
-    local Body = {}
-    for _, Name in ipairs(DeclarationNames) do
-        DeclaredNames[Name] = true
-    end
-    for _, Line in ipairs(SourceLines) do
-        Body[#Body + 1] = Line
-    end
-    if #Body <= MaxOptimizationLines then
-        local Index = 1
-        while Index <= #Body do
-            local Indent, Target, Expression = ParseSimpleAssignment(Body[Index])
-            local ExpressionRoot = Expression and Expression:match("^([%a_][%w_]*)")
-            if Target and DeclaredNames[Target] and IsSimpleInlineExpression(Expression) then
-                local UseLine = nil
-                local UseCount = 0
-                local Blocked = false
-                local LookaheadEnd = math.min(#Body, Index + MaxOptimizationLookahead)
-                for CandidateIndex = Index + 1, LookaheadEnd do
-                    local CandidateLine = Body[CandidateIndex]
-                    local CandidateIndent = CandidateLine:match("^(%s*)") or ""
-                    if CandidateIndent ~= Indent then
-                        Blocked = true
-                        break
-                    end
-                    if CandidateLine:find("\n", 1, true) then
-                        Blocked = true
-                        break
-                    end
-                    local CandidateTarget, CandidateExpression = ParseSimpleAssignment(CandidateLine, false)
-                    local CandidateReadSource = CandidateTarget == Target and CandidateExpression or CandidateLine
-                    local CurrentCount = CountSourceIdentifier(CandidateReadSource, Target)
-                    if CurrentCount > 0 then
-                        UseCount = CurrentCount
-                        UseLine = CandidateIndex
-                        break
-                    end
-                    if CandidateTarget then
-                        if CandidateTarget == Target then
-                            break
-                        end
-                        if CandidateTarget == ExpressionRoot or CountSourceIdentifier(Expression, CandidateTarget) > 0 then
-                            Blocked = true
-                            break
-                        end
-                        if not IsSimpleInlineExpression(CandidateExpression) then
-                            Blocked = true
-                            break
-                        end
-                    elseif CandidateLine:match("^%s*return%s*$") then
-                        break
-                    else
-                        Blocked = true
-                        break
-                    end
-                end
-                if not UseLine and LookaheadEnd < #Body then
-                    Blocked = true
-                end
-                if UseCount == 1 and UseLine then
-                    local ConsumerIndent, ConsumerTarget, ConsumerExpression = ParseSimpleAssignment(Body[UseLine])
-                    if ConsumerTarget == Target then
-                        Body[UseLine] = ConsumerIndent .. ConsumerTarget .. " = " .. ReplaceSourceIdentifier(ConsumerExpression, Target, Expression)
-                    else
-                        Body[UseLine] = ReplaceSourceIdentifier(Body[UseLine], Target, Expression)
-                    end
-                    Body[Index] = false
-                    Index = Index + 1
-                elseif UseCount == 0 and not Blocked then
-                    Body[Index] = false
-                    Index = Index + 1
-                else
-                    Index = Index + 1
-                end
-            else
-                Index = Index + 1
-            end
-        end
-    end
-    local CompactBody = {}
-    for _, Line in ipairs(Body) do
-        if Line ~= false then
-            CompactBody[#CompactBody + 1] = Line
-        end
-    end
-    if #CompactBody > 0 and CompactBody[#CompactBody]:match("^%s*return%s*$") then
-        table.remove(CompactBody)
-    end
-    local FirstLines = GetFirstIdentifierLines(CompactBody, DeclaredNames)
-    local HoistedDeclarations = {}
-    local ScopedBody = {}
-    for LineIndex, Line in ipairs(CompactBody) do
-        local Indent, Target, Expression = ParseSimpleAssignment(Line)
-        if Target
-            and DeclaredNames[Target]
-            and FirstLines[Target] == LineIndex
-            and Indent == "" then
-            HoistedDeclarations[Target] = true
-            if Expression:find("\n", 1, true) or CountSourceIdentifier(Expression, Target) > 0 then
-                ScopedBody[#ScopedBody + 1] = "local " .. Target
-                ScopedBody[#ScopedBody + 1] = Line
-            else
-                ScopedBody[#ScopedBody + 1] = "local " .. Target .. " = " .. Expression
-            end
-        else
-            ScopedBody[#ScopedBody + 1] = Line
-        end
-    end
-    CompactBody = ScopedBody
-    local BodyText = table.concat(CompactBody, "\n")
-    local Counts = CountDeclaredSourceIdentifiers(BodyText, DeclaredNames)
-    local KeptDeclarations = {}
-    for _, Name in ipairs(DeclarationNames) do
-        if (Counts[Name] or 0) > 0 and not HoistedDeclarations[Name] then
-            KeptDeclarations[#KeptDeclarations + 1] = Name
-        end
-    end
     local Result = {}
-    for StartIndex = 1, #KeptDeclarations, 100 do
-        local DeclarationGroup = {}
-        for DeclarationIndex = StartIndex, math.min(StartIndex + 99, #KeptDeclarations) do
-            DeclarationGroup[#DeclarationGroup + 1] = KeptDeclarations[DeclarationIndex]
+    local DeclarationGroup = {}
+    local SeenNames = {}
+    for _, Name in ipairs(DeclarationNames) do
+        if IsIdentifier(Name) and not SeenNames[Name] then
+            SeenNames[Name] = true
+            DeclarationGroup[#DeclarationGroup + 1] = Name
+            if #DeclarationGroup == 100 then
+                Result[#Result + 1] = "local " .. table.concat(DeclarationGroup, ", ")
+                DeclarationGroup = {}
+            end
         end
+    end
+    if #DeclarationGroup > 0 then
         Result[#Result + 1] = "local " .. table.concat(DeclarationGroup, ", ")
     end
-    if #KeptDeclarations > 0 and #CompactBody > 0 then
+    if #Result > 0 and #SourceLines > 0 then
         Result[#Result + 1] = ""
     end
-    for _, Line in ipairs(CompactBody) do
+    for _, Line in ipairs(SourceLines) do
         Result[#Result + 1] = Line
     end
     return table.concat(AddReadableSpacing(Result), "\n")
@@ -1010,6 +896,7 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
     end
     local Registers = {}
     local Declared = {}
+    local ReferencedBeforeWrite = {}
     local UsedNames = {}
     local TopDeclarations = {}
     local TopDeclarationSet = {}
@@ -1037,7 +924,13 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         if not Value then
             local DebugName = GetDebugLocalName(Proto, Register, PC or CurrentPC, UsedNames, UsePascalCase)
             Registers[Register] = DebugName
+            if not Declared[Register] then
+                ReferencedBeforeWrite[Register] = true
+            end
             return DebugName
+        end
+        if not Declared[Register] then
+            ReferencedBeforeWrite[Register] = true
         end
         return Value
     end
@@ -1102,7 +995,7 @@ local function ReconstructLinear(Proto, Strings, Options, Parsed, CaptureNames, 
         local WasDeclared = Declared[Register] == true
         local Name = DeclareRegister(Register, PC)
         local GenericBase = Name:match("^([%a_]+)%d*$")
-        if not WasDeclared and (Name:match("^Local%d+$") or GenericRegisterBases[GenericBase]) then
+        if not WasDeclared and not ReferencedBeforeWrite[Register] and (Name:match("^Local%d+$") or GenericRegisterBases[GenericBase]) then
             local SuggestedName = InferRegisterName(Expression)
             if SuggestedName then
                 UsedNames[Name] = nil
