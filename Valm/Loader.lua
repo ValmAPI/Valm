@@ -19266,7 +19266,7 @@ local function SplitGeneratedRegisterLifetimes(Source)
                         if not StatementEnd or StatementEnd < RightIndex then
                             StatementEnd = FindSimpleStatementEnd(Tokens, RightIndex) - 1
                         end
-                        if not IsGenericName(SuggestedName) and StatementEnd >= RightIndex then
+                        if StatementEnd >= RightIndex then
                             local AssignmentList = AssignmentsByName[Token.value]
                             if not AssignmentList then
                                 AssignmentList = {}
@@ -19277,7 +19277,7 @@ local function SplitGeneratedRegisterLifetimes(Source)
                                 NameIndex = TokenIndex,
                                 RightIndex = RightIndex,
                                 EndIndex = StatementEnd,
-                                SuggestedName = SuggestedName
+                                SuggestedName = not IsGenericName(SuggestedName) and SuggestedName or nil
                             }
                         end
                     end
@@ -19292,7 +19292,7 @@ local function SplitGeneratedRegisterLifetimes(Source)
             local NextAssignment = AssignmentList[AssignmentIndex + 1]
             local RangeStart = Assignment.EndIndex + 1
             local RangeEnd = NextAssignment.EndIndex
-            if RangeStart <= RangeEnd and not HasUnsafeScope(RangeStart, RangeEnd, OriginalName) then
+            if Assignment.SuggestedName and RangeStart <= RangeEnd and not HasUnsafeScope(RangeStart, RangeEnd, OriginalName) then
                 local References = {}
                 for Cursor = RangeStart, RangeEnd do
                     if Cursor ~= NextAssignment.NameIndex and IsReference(Cursor, OriginalName) then
