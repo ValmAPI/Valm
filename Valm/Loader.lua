@@ -19111,6 +19111,236 @@ local function InferLocalFunctionName(Tokens, FunctionIndex, AssignedName)
 end
 
 
+
+local function SplitGeneratedRegisterLifetimes(Source)
+    if type(Source) ~= "string" or Source == "" then
+        return Source, 0
+    end
+
+    local Tokens = Tokenize(Source)
+    local TopLevel = GetTopLevelTokenFlags(Tokens)
+    local LocalRecords = GetLocalDeclarationRecords(Tokens, TopLevel)
+    local UsedNames = {}
+    local AssignmentsByName = {}
+    local Replacements = {}
+    local SplitIndex = 100000
+
+    local function PreviousSignificant(Index)
+        Index -= 1
+        while Index >= 1 and (Tokens[Index].type == "ws" or Tokens[Index].type == "comment") do
+            Index -= 1
+        end
+        return Index, Tokens[Index]
+    end
+
+    local function NextSignificant(Index)
+        Index += 1
+        while Index <= #Tokens and (Tokens[Index].type == "ws" or Tokens[Index].type == "comment") do
+            Index += 1
+        end
+        return Index, Tokens[Index]
+    end
+
+    local function IsGenericName(Name)
+        local GenericNames = {
+            Variable = true,
+            Callback = true,
+            Function = true,
+            Value = true,
+            Number = true,
+            Text = true,
+            Boolean = true,
+            Table = true,
+            DataTable = true,
+            Instance = true,
+            Script = true,
+            Result = true,
+            Success = true,
+            Argument = true,
+            Param = true,
+            ValueType = true,
+            WaitResult = true,
+            Service = true,
+            Pcall = true
+        }
+        return not Name or GenericNames[Name] == true or isAuto(Name)
+    end
+
+    local function HasUnsafeScope(StartIndex, EndIndex, OriginalName)
+        for Cursor = StartIndex, EndIndex do
+            local Current = Tokens[Cursor]
+            if Current and Current.type == "kw" then
+                local Value = Current.value
+                if Value == "if" or Value == "then" or Value == "elseif" or Value == "else"
+                    or Value == "end" or Value == "do" or Value == "repeat" or Value == "until"
+                    or Value == "for" or Value == "while" or Value == "function" then
+                    return true
+                elseif Value == "local" then
+                    local NameIndex, NameToken = NextSignificant(Cursor)
+                    if NameToken and NameToken.type == "kw" and NameToken.value == "function" then
+                        NameIndex, NameToken = NextSignificant(NameIndex)
+                        if NameToken and NameToken.type == "name" and NameToken.value == OriginalName then
+                            return true
+                        end
+                    else
+                        local Guard = 0
+                        while NameToken and NameToken.type == "name" and Guard < 32 do
+                            Guard += 1
+                            if NameToken.value == OriginalName then
+                                return true
+                            end
+                            local SeparatorIndex, SeparatorToken = NextSignificant(NameIndex)
+                            if not SeparatorToken or SeparatorToken.value ~= "," then
+                                break
+                            end
+                            NameIndex, NameToken = NextSignificant(SeparatorIndex)
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function HasSelfReference(StartIndex, EndIndex, OriginalName)
+        for Cursor = StartIndex, EndIndex do
+            local Current = Tokens[Cursor]
+            if Current and Current.type == "name" and Current.value == OriginalName then
+                local PreviousIndex, Previous = PreviousSignificant(Cursor)
+                local NextIndex, Following = NextSignificant(Cursor)
+                local IsMember = Previous and (Previous.value == "." or Previous.value == ":")
+                local IsTableKey = Following and Following.value == "=" and Previous and (Previous.value == "{" or Previous.value == ",")
+                local IsLabel = (Previous and Previous.value == "::") or (Following and Following.value == "::")
+                if not IsMember and not IsTableKey and not IsLabel then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function IsReference(Cursor, OriginalName)
+        local Current = Tokens[Cursor]
+        if not Current or Current.type ~= "name" or Current.value ~= OriginalName then
+            return false
+        end
+        local PreviousIndex, Previous = PreviousSignificant(Cursor)
+        local NextIndex, Following = NextSignificant(Cursor)
+        local IsMember = Previous and (Previous.value == "." or Previous.value == ":")
+        local IsTableKey = Following and Following.value == "=" and Previous and (Previous.value == "{" or Previous.value == ",")
+        local IsLabel = (Previous and Previous.value == "::") or (Following and Following.value == "::")
+        return not IsMember and not IsTableKey and not IsLabel
+    end
+
+    for _, Token in ipairs(Tokens) do
+        if Token.type == "name" then
+            UsedNames[Token.value] = true
+        end
+    end
+
+    for TokenIndex, Token in ipairs(Tokens) do
+        if Token.type == "name" and TopLevel[TokenIndex] and isAuto(Token.value) then
+            local LocalRecord = LocalRecords[Token.value]
+            if LocalRecord and not LocalRecord.HasInitializer and TokenIndex > LocalRecord.NameIndex then
+                local PreviousRaw = Tokens[TokenIndex - 1]
+                local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
+                local EqualIndex, EqualToken = NextSignificant(TokenIndex)
+                local IsStatementStart = PreviousRaw and (
+                    PreviousRaw.type == "ws" and PreviousRaw.value:find("\n", 1, true)
+                    or PreviousRaw.value == ";"
+                )
+                if IsStatementStart and not (Previous and (Previous.value == "." or Previous.value == ":"))
+                    and EqualToken and EqualToken.value == "=" then
+                    local RightIndex, RightToken = NextSignificant(EqualIndex)
+                    if RightToken then
+                        local SuggestedName
+                        local StatementEnd
+                        if RightToken.type == "kw" and RightToken.value == "function" then
+                            local FunctionEnd
+                            SuggestedName, FunctionEnd = InferLocalFunctionName(Tokens, RightIndex, Token.value)
+                            StatementEnd = FunctionEnd
+                        else
+                            SuggestedName = InferSemanticExpressionName(Tokens, RightIndex) or Infer(Tokens, RightIndex)
+                            StatementEnd = FindSimpleStatementEnd(Tokens, RightIndex) - 1
+                        end
+                        if not StatementEnd or StatementEnd < RightIndex then
+                            StatementEnd = FindSimpleStatementEnd(Tokens, RightIndex) - 1
+                        end
+                        if not IsGenericName(SuggestedName) and StatementEnd >= RightIndex then
+                            local AssignmentList = AssignmentsByName[Token.value]
+                            if not AssignmentList then
+                                AssignmentList = {}
+                                AssignmentsByName[Token.value] = AssignmentList
+                            end
+                            AssignmentList[#AssignmentList + 1] = {
+                                Name = Token.value,
+                                NameIndex = TokenIndex,
+                                RightIndex = RightIndex,
+                                EndIndex = StatementEnd,
+                                SuggestedName = SuggestedName
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    for OriginalName, AssignmentList in pairs(AssignmentsByName) do
+        for AssignmentIndex = 1, #AssignmentList - 1 do
+            local Assignment = AssignmentList[AssignmentIndex]
+            local NextAssignment = AssignmentList[AssignmentIndex + 1]
+            local RangeStart = Assignment.EndIndex + 1
+            local RangeEnd = NextAssignment.EndIndex
+            if RangeStart <= RangeEnd and not HasUnsafeScope(RangeStart, RangeEnd, OriginalName) then
+                local References = {}
+                for Cursor = RangeStart, RangeEnd do
+                    if Cursor ~= NextAssignment.NameIndex and IsReference(Cursor, OriginalName) then
+                        References[#References + 1] = Cursor
+                    end
+                end
+                if #References > 0 then
+                    SplitIndex += 1
+                    local TemporaryName = "Value" .. tostring(SplitIndex)
+                    while UsedNames[TemporaryName] do
+                        SplitIndex += 1
+                        TemporaryName = "Value" .. tostring(SplitIndex)
+                    end
+                    UsedNames[TemporaryName] = true
+                    Replacements[#Replacements + 1] = {
+                        Start = Tokens[Assignment.NameIndex].start,
+                        Stop = Tokens[Assignment.NameIndex].stop,
+                        Text = "local " .. TemporaryName
+                    }
+                    for _, ReferenceIndex in ipairs(References) do
+                        local ReferenceToken = Tokens[ReferenceIndex]
+                        Replacements[#Replacements + 1] = {
+                            Start = ReferenceToken.start,
+                            Stop = ReferenceToken.stop,
+                            Text = TemporaryName
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    if #Replacements == 0 then
+        return Source, 0
+    end
+
+    table.sort(Replacements, function(Left, Right)
+        return Left.Start > Right.Start
+    end)
+
+    local Output = Source
+    for _, Replacement in ipairs(Replacements) do
+        Output = Output:sub(1, Replacement.Start - 1) .. Replacement.Text .. Output:sub(Replacement.Stop + 1)
+    end
+
+    return Output, #Replacements
+end
+
 local function SplitReassignedLocalAliases(Source)
     if type(Source) ~= "string" or Source == "" then
         return Source, 0
@@ -19455,7 +19685,8 @@ local function NormalizeLocalFunctionAssignments(Source)
 end
 
 local function PrepareBeautifierStructure(Source)
-    local SplitSource = SplitReassignedLocalAliases(Source)
+    local SplitSource = SplitGeneratedRegisterLifetimes(Source)
+    SplitSource = SplitReassignedLocalAliases(SplitSource)
     return NormalizeLocalFunctionAssignments(SplitSource)
 end
 
