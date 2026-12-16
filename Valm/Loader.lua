@@ -17833,7 +17833,7 @@ local function Infer(Tokens, StartIndex)
     local EndIndex = ExprEnd()
 
     local PropertyHints = {
-        LocalPlayer = "Player",
+        LocalPlayer = "LocalPlayer",
         CurrentCamera = "Camera",
         Character = "Character",
         Humanoid = "Humanoid",
@@ -18441,6 +18441,21 @@ local function InferSemanticExpressionName(Tokens, StartIndex)
                 break
             end
         end
+    end
+
+    local FinalIndex = EndIndex
+    while FinalIndex >= StartIndex and (Tokens[FinalIndex].type == "ws" or Tokens[FinalIndex].type == "comment") do
+        FinalIndex -= 1
+    end
+    local FinalToken = Tokens[FinalIndex]
+    local SeparatorIndex = FinalIndex - 1
+    while SeparatorIndex >= StartIndex and (Tokens[SeparatorIndex].type == "ws" or Tokens[SeparatorIndex].type == "comment") do
+        SeparatorIndex -= 1
+    end
+    local SeparatorToken = Tokens[SeparatorIndex]
+    if FinalToken and FinalToken.type == "name" and SeparatorToken
+        and (SeparatorToken.value == "." or SeparatorToken.value == ":") then
+        return CleanName(FinalToken.value)
     end
 
     local BestName
@@ -24568,8 +24583,7 @@ end
 		Toolbar.Position = UDim2.new(0, 0, 0, 0)
 
 		local CopyButton = DecompBtn(Toolbar, "Copy", 2, 40, nil, function()
-			local SelectionText = CodeFrame:GetSelectionText()
-			local CopyText = SelectionText ~= "" and SelectionText or CodeFrame:GetText()
+			local CopyText = CodeFrame:GetText()
 			local ClipboardFn = env.setclipboard or setclipboard or toclipboard
 			if type(ClipboardFn) == "function" then pcall(ClipboardFn, CopyText) end
 		end)
