@@ -20217,7 +20217,7 @@ local function GetLocalBeautifyCandidateStats(Source)
 	return ShouldRun, GeneratedDeclarations, TotalDeclarations, HasDecompilerHeader
 end
 
-local function BeautifySource(Source, ForceGeneratedIdentifiers)
+local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknownIdentifiers)
 	if type(Source) ~= "string" or Source == "" then
 		return Source, 0, {}, false
 	end
@@ -20368,7 +20368,7 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers)
 		local Styled = ApplyVarStyle(Value)
 		return Styled:sub(1, 1):lower() .. Styled:sub(2)
 	end
-	local function BuildUnknownName(SemanticName, NameIndex, OriginalName)
+	local function BuildUnknownName(SemanticName, NameIndex, OriginalName, PreserveUnknownIdentifiers)
 		local CleanSemantic = tostring(SemanticName or "")
 		CleanSemantic = CleanSemantic:gsub("[^%w_]", ""):gsub("^_+", "")
 		CleanSemantic = CleanSemantic:gsub("^([a-z])", string.upper)
@@ -20390,6 +20390,9 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers)
 		local HasSemanticName = StyledSemantic ~= nil
 		if HasSemanticName then
 			return StyledSemantic
+		end
+		if PreserveUnknownIdentifiers == true and type(OriginalName) == "string" and OriginalName ~= "" then
+			return OriginalName
 		end
 		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
 			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
@@ -21084,14 +21087,14 @@ local function Declare(OriginalName, TokenIndex, SuggestedName, ForceRename, Act
         if isAuto(OriginalName) then
             repeat
                 LocalIndex += 1
-                NewName = BuildUnknownName(BestName, LocalIndex, OriginalName)
+                NewName = BuildUnknownName(BestName, LocalIndex, OriginalName, PreserveUnknownIdentifiers)
                 local CollisionIndex = 2
                 local BaseName = NewName
-                while used(NewName) or NewName == OriginalName do
+                while used(NewName) or (NewName == OriginalName and PreserveUnknownIdentifiers ~= true) do
                     NewName = BaseName .. tostring(CollisionIndex)
                     CollisionIndex += 1
                 end
-            until NewName ~= OriginalName and not used(NewName)
+            until (NewName ~= OriginalName or PreserveUnknownIdentifiers == true) and not used(NewName)
         else
             local BaseName = tostring(BestName or ("Local" .. tostring(ct + 1)))
             if BaseName == "Variable" or BaseName == "Callback" or BaseName:match("^[Aa]rg%d+$") then
@@ -21114,7 +21117,7 @@ local function Declare(OriginalName, TokenIndex, SuggestedName, ForceRename, Act
             NewName = StyledBaseName
             local Suffix = 2
 
-            while used(NewName) or NewName == OriginalName do
+            while used(NewName) or (NewName == OriginalName and PreserveUnknownIdentifiers ~= true) do
                 NewName = StyledBaseName .. tostring(Suffix)
                 Suffix += 1
             end
@@ -22240,7 +22243,7 @@ local function BeautifyRecoveredSource(Source)
         return Source, false, 0
     end
     local IsValmDecompilerOutput = IsValmDecompilerSource(Source, "Valm Decompiler")
-    local BeautifySuccess, BeautifiedSource, RenameCount, RenameDetails, ReorganizedDeclarations = pcall(BeautifySource, Source, IsValmDecompilerOutput)
+    local BeautifySuccess, BeautifiedSource, RenameCount, RenameDetails, ReorganizedDeclarations = pcall(BeautifySource, Source, IsValmDecompilerOutput, true)
     if not BeautifySuccess or type(BeautifiedSource) ~= "string" or not BeautifiedSource:match("%S") then
         return EnsureReconstructionHeader(Source), false, 0
     end
@@ -43427,8 +43430,12 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             end
             local Name = tostring(Node.Name or "")
             local ClassName = tostring(Node.ClassName or "")
-            local Allowed = ClassName == "Folder" or ClassName == "ModuleScript" or ClassName == "Script" or ClassName == "LocalScript"
-            if Name == "" or #Name > 128 or Name:find("[%c/\\]") or not Allowed then
+            local IsScriptClass = ClassName == "ModuleScript" or ClassName == "Script" or ClassName == "LocalScript"
+            local IsContainerClass = not IsScriptClass
+                and type(Main.__ValmDexReconHelpers) == "table"
+                and type(Main.__ValmDexReconHelpers.IsReconCacheContainerClass) == "function"
+                and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(ClassName)
+            if Name == "" or #Name > 128 or Name:find("[%c/\\]") or (not IsScriptClass and not IsContainerClass) then
                 Counts.Failed = Counts.Failed + 1
                 return false
             end
@@ -43490,7 +43497,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     end
                     return false
                 end
-            elseif ClassName == "Folder" and not HasRecoveredDescendant(Node, Depth) then
+            elseif not HasRecoveredDescendant(Node, Depth) then
                 Counts.Skipped = (Counts.Skipped or 0) + 1
                 return false
             end
@@ -43768,7 +43775,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 CopyModel:SetAttribute("ValmLocalOnly", true)
                 CopyModel:SetAttribute("ValmSourcePlaceId", tonumber(game.PlaceId) or 0)
             end)
-            local ServiceNames = {"Workspace", "Lighting", "ReplicatedFirst", "ReplicatedStorage", "StarterGui", "StarterPack", "StarterPlayer", "Teams", "SoundService", "TextChatService", "MaterialService"}
+            local ServiceNames = {"Workspace", "Lighting", "ReplicatedFirst", "ReplicatedStorage", "StarterGui", "StarterPack", "StarterPlayer", "Teams", "SoundService", "TextChatService", "MaterialService", "ServerScriptService", "ServerStorage"}
             local Players = nil
             pcall(function()
                 Players = game:GetService("Players")
@@ -44739,7 +44746,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             local SourceRecords = {}
             local ReadableSourceByteCount = 0
             local ClientRunContextScriptCount = 0
+            local ServerRunContextScriptCount = 0
             local ClientRunContextSourcesRead = 0
+            local ServerRunContextSourcesRead = 0
             local ClientRunContextReferenceSources = 0
             local CrossMatch = false
             local DecompiledCount = 0
@@ -44779,6 +44788,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             local SeenReconPaths = {}
             local RefHints = {}
             local RefClassHints = {}
+            local RefContainerClassHints = {}
             local RefClassEvidence = {}
             local RefClassEvidenceScores = {}
             local SnapshotReady = false
@@ -45703,6 +45713,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             Main.__ValmDexReconHelpers.ClearOldSnapshots()
 
             Main.__ValmDexReconHelpers.CollectScripts = function()
+                table.clear(RefContainerClassHints)
                 local Roots = {}
                 local RootSeen = {}
                 local PlayersService = Main.__ValmDexReconHelpers.GetService("Players")
@@ -45743,7 +45754,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     AddRoot(Main.__ValmDexReconHelpers.GetService("StarterPack"), "StarterPack")
                     AddRoot(Main.__ValmDexReconHelpers.GetService("Workspace"), "Workspace")
                     AddRoot(Main.__ValmDexReconHelpers.GetService("Players"), "Players")
-                    for _, ServiceName in ipairs({"RobloxReplicatedStorage", "HttpRbxApiService", "TestService", "Lighting", "SoundService", "TextChatService", "Teams"}) do
+                    AddRoot(ServerScriptService, "ServerScriptService")
+                    AddRoot(ServerStorage, "ServerStorage")
+                    for _, ServiceName in ipairs({"RobloxReplicatedStorage", "HttpRbxApiService", "TestService", "Lighting", "SoundService", "TextChatService", "Teams", "MaterialService", "ServerScriptService", "ServerStorage"}) do
                         local ServiceObject = Main.__ValmDexReconHelpers.GetService(ServiceName)
                         if not ServiceObject then
                             pcall(function()
@@ -45766,30 +45779,14 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         pcall(function()
                             GameRootName = GameRoot.Name
                         end)
-                        if GameRootName ~= "ServerScriptService"
-                            and GameRootName ~= "ServerStorage"
-                            and GameRootName ~= "CoreGui"
-                            and GameRootName ~= "CorePackages" then
+                        if GameRootName ~= "CoreGui" and GameRootName ~= "CorePackages" then
                             AddRoot(GameRoot, GameRootName)
                         end
                     end
                 end
 
-                local function IsWithin(Object, Parent)
-                    if not Object or not Parent then return false end
-                    if Object == Parent then return true end
-                    local Success, Result = pcall(function()
-                        return Object:IsDescendantOf(Parent)
-                    end)
-                    return Success and Result == true
-                end
-
-                local function IsServerOnly(Object)
-                    return IsWithin(Object, ServerScriptService) or IsWithin(Object, ServerStorage)
-                end
-
                 local function MatchesFilter(Object, ClassName)
-                    if typeof(Object) ~= "Instance" or IsServerOnly(Object) or Main.__ValmDexReconHelpers.IsCoreRuntimeObject(Object) then
+                    if typeof(Object) ~= "Instance" or Main.__ValmDexReconHelpers.IsCoreRuntimeObject(Object) then
                         return false
                     end
 
@@ -45798,11 +45795,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     elseif ClassName == "ModuleScript" then
                         return ScanScriptTypeSelection.ModuleScript == true
                     elseif ClassName == "Script" then
-                        if ScanScriptTypeSelection.Script ~= true then
-                            return false
-                        end
-                        local ContextSuccess, RunContext = pcall(GetRunContext, Object)
-                        return ContextSuccess and RunContext == Enum.RunContext.Client
+                        return ScanScriptTypeSelection.Script == true
                     end
                     return false
                 end
@@ -45834,7 +45827,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         .. " found · " .. tostring(Traversed)
                         .. " visited · " .. tostring(#Collected) .. " scripts"
                     )
-                    Main.__ValmDexReconHelpers.PutEstimate(Phase or "checking client-visible instances...")
+                    Main.__ValmDexReconHelpers.PutEstimate(Phase or "checking accessible game instances...")
                 end
 
                 local function CountFound(Object)
@@ -45845,7 +45838,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 end
 
                 local function Enqueue(Object, RootLabel)
-                    if not Object or Object == ServerScriptService or Object == ServerStorage or QueueSeen[Object] then
+                    if not Object or QueueSeen[Object] then
                         return
                     end
                     if Object == CoreGuiRoot or Object == CorePackagesRoot then
@@ -45866,7 +45859,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 for _, Entry in ipairs(Roots) do
                     Enqueue(Entry.Object, Entry.Label)
                 end
-                UpdateScanProgress("collecting client-visible roots...", true)
+                UpdateScanProgress("collecting accessible service roots...", true)
 
                 while QueueIndex <= #Queue do
                     if StopRequested then
@@ -45906,6 +45899,14 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     if ReadSuccess and not IsGeneratedRef then
                         ServiceCounts[RootLabel] = (ServiceCounts[RootLabel] or 0) + 1
                         local IsCandidate = ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript"
+                        if (RootLabel == "ServerScriptService" or RootLabel == "ServerStorage") and not IsCandidate
+                            and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(ClassName) then
+                            local ObjectPath = Main.__ValmDexReconHelpers.GetPath(Object)
+                            ObjectPath = tostring(ObjectPath or ""):gsub("^game%.", "")
+                            if ObjectPath:sub(1, #RootLabel + 1) == RootLabel .. "." then
+                                RefContainerClassHints[ObjectPath] = ClassName
+                            end
+                        end
 
                         if IsCandidate and not ScriptSeen[Object] and MatchesFilter(Object, ClassName) then
                             ScriptSeen[Object] = true
@@ -45922,7 +45923,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                                 Enqueue(Child, RootLabel)
                                 AddedChildren = AddedChildren + 1
                                 if ChildIndex % DiscoveryBatchSize == 0 then
-                                    UpdateScanProgress("walking client-visible object trees...")
+                                    UpdateScanProgress("walking accessible object trees...")
                                     task.wait(0.02)
                                 end
                             end
@@ -45930,7 +45931,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     end
 
                     if Traversed % DiscoveryBatchSize == 0 then
-                        UpdateScanProgress("walking client-visible object trees...")
+                        UpdateScanProgress("walking accessible object trees...")
                         task.wait(0.02)
                     end
                 end
@@ -46075,6 +46076,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 end
 
                 ClientRunContextScriptCount = 0
+                ServerRunContextScriptCount = 0
                 for _, ScriptObject in ipairs(Collected) do
                     local ClassName = ""
                     pcall(function()
@@ -46084,6 +46086,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         local ContextSuccess, RunContext = pcall(GetRunContext, ScriptObject)
                         if ContextSuccess and RunContext == Enum.RunContext.Client then
                             ClientRunContextScriptCount = ClientRunContextScriptCount + 1
+                        elseif ContextSuccess then
+                            ServerRunContextScriptCount = ServerRunContextScriptCount + 1
                         end
                     end
                 end
@@ -47787,6 +47791,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             Main.__ValmDexReconHelpers.MakeRefFolder = function(Parent, Name, CountAsReconstruction, ContainerClassHint, OriginalPath, SourceName, RecoveredSource, RecoveryMetadata)
                 local ScriptClasses = {Script = true, LocalScript = true, ModuleScript = true}
                 local DesiredClass = ScriptClasses[ContainerClassHint] and ContainerClassHint or nil
+                local ContainerClass = not DesiredClass and type(ContainerClassHint) == "string"
+                    and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(ContainerClassHint) and ContainerClassHint or nil
                 if ContainerClassHint == true then
                     DesiredClass = "ModuleScript"
                 end
@@ -47958,26 +47964,28 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             end
                             return nil, "no recovered source is available for this script path"
                         end
-                        if IsReference and (Existing:IsA("Folder") or ExistingIsScript) then
+                        if IsReference and (Main.__ValmDexReconHelpers.IsReconCacheContainerClass(Existing.ClassName) or ExistingIsScript) then
                             return MakeReplacement(Existing, DesiredClass)
                         end
                         return nil, "An existing object of class " .. tostring(Existing.ClassName) .. " blocks inferred " .. DesiredClass .. " path " .. tostring(Name)
                     end
 
-                    if Existing:IsA("Folder") then
+                    local ExistingIsContainer = not ExistingIsScript
+                        and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(Existing.ClassName)
+                    if ExistingIsContainer then
                         if CountAsReconstruction == true then
                             Main.__ValmDexReconHelpers.CountRecon(Existing)
                         end
                         return Existing
                     end
-                    return nil, "An existing non-folder object blocks inferred path " .. tostring(Name)
+                    return nil, "An existing non-container object blocks inferred path " .. tostring(Name)
                 end
 
                 if DesiredClass and not HasNewRecoveredSource then
                     return nil, "no recovered source is available for this script path"
                 end
 
-                local CreateClass = DesiredClass or "Folder"
+                local CreateClass = DesiredClass or ContainerClass or "Folder"
                 local Container = nil
                 local CreateSuccess, CreateError = pcall(function()
                     Container = Instance.new(CreateClass)
@@ -48578,7 +48586,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 for Index = 1, #PathParts - 1 do
                     local Segment = tostring(PathParts[Index])
                     local PrefixPath = RootName .. "." .. table.concat(PathParts, ".", 1, Index)
-                    local PrefixClassHint = nil
+                    local PrefixClassHint = RefContainerClassHints[PrefixPath]
                     local NextParent, FolderError = Main.__ValmDexReconHelpers.MakeRefFolder(Parent, Segment, false, PrefixClassHint, PrefixPath, SourceName)
                     if not NextParent then
                         return false, FolderError
@@ -48679,7 +48687,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         if not HasClassEvidence and OldClassEvidence and IsScriptClass then
                             ClassName = Existing.ClassName
                             ClassEvidence = tostring(ExistingClassEvidence)
-                        elseif IsScriptClass or Existing:IsA("Folder") then
+                        elseif IsScriptClass or Main.__ValmDexReconHelpers.IsReconCacheContainerClass(Existing.ClassName) then
                             local Replacement, ReplacementError = Main.__ValmDexReconHelpers.MakeRefFolder(Parent, FinalName, false, ClassName, OriginalPath, SourceName, FinalSource, MatchMetadata)
                             if not Replacement then
                                 return false, "could not safely replace an older Valm reconstruction while preserving its children: " .. tostring(ReplacementError)
@@ -48989,6 +48997,35 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 return type(Candidate) == "function" and Candidate or nil
             end
 
+            local ReconContainerClassCache = {}
+            Main.__ValmDexReconHelpers.IsReconCacheContainerClass = function(ClassName)
+                if type(ClassName) ~= "string" or ClassName == "" or ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript" then
+                    return false
+                end
+                local Cached = ReconContainerClassCache[ClassName]
+                if Cached ~= nil then
+                    return Cached
+                end
+                local CreateSuccess, Probe = pcall(function()
+                    return Instance.new(ClassName)
+                end)
+                local CanContain = false
+                if CreateSuccess and Probe then
+                    local Child = nil
+                    local ParentSuccess = pcall(function()
+                        Child = Instance.new("Folder")
+                        Child.Parent = Probe
+                    end)
+                    CanContain = ParentSuccess and Child ~= nil and Child.Parent == Probe
+                    if Child then
+                        pcall(function() Child:Destroy() end)
+                    end
+                    pcall(function() Probe:Destroy() end)
+                end
+                ReconContainerClassCache[ClassName] = CanContain == true
+                return CanContain == true
+            end
+
             Main.__ValmDexReconHelpers.IsReconCacheObject = function(Object)
                 if typeof(Object) ~= "Instance" then
                     return false
@@ -49039,10 +49076,12 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         ClassName = Object.ClassName
                         Name = Object.Name
                     end)
-                    if ClassName ~= "Folder" and ClassName ~= "ModuleScript" and ClassName ~= "Script" and ClassName ~= "LocalScript" then
+                    local IsScriptClass = ClassName == "ModuleScript" or ClassName == "Script" or ClassName == "LocalScript"
+                    local IsContainerClass = not IsScriptClass and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(ClassName)
+                    if not IsScriptClass and not IsContainerClass then
                         return nil
                     end
-                    if not IsOwned and ClassName ~= "Folder" then
+                    if not IsOwned and not IsContainerClass then
                         return nil
                     end
                     if IsOwned and NodeCount >= ReconCacheNodes then
@@ -49142,7 +49181,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             end
                         end
                     end
-                    if ClassName == "Folder" and #Node.Children == 0 then
+                    if not IsScriptClass and #Node.Children == 0 then
                         NodeCount = math.max(0, NodeCount - (IsOwned and 1 or 0))
                         return nil
                     end
@@ -49438,22 +49477,19 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     ReconSessionState = RestoredSessionState
                 end
 
-                local AllowedClasses = {
-                    Folder = true,
-                    ModuleScript = true,
-                    Script = true,
-                    LocalScript = true
-                }
+                local AllowedClasses = {ModuleScript = true, Script = true, LocalScript = true}
                 local RestoredCount = 0
                 local RestoredFolderCount = 0
                 local FailedCount = 0
                 local function RestoreNode(Parent, Node, Depth)
-                    if Depth > ReconCacheDepth or RestoredCount + FailedCount >= ReconCacheNodes or type(Node) ~= "table" then
+                    if Depth > ReconCacheDepth or RestoredCount + RestoredFolderCount + FailedCount >= ReconCacheNodes or type(Node) ~= "table" then
                         return
                     end
                     local Name = tostring(Node.Name or "")
                     local ClassName = tostring(Node.ClassName or "")
-                    if Name == "" or #Name > 128 or Name:find("[%c/\\]") or not AllowedClasses[ClassName] then
+                    local IsScriptClass = AllowedClasses[ClassName] == true
+                    local IsContainerClass = not IsScriptClass and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(ClassName)
+                    if Name == "" or #Name > 128 or Name:find("[%c/\\]") or (not IsScriptClass and not IsContainerClass) then
                         FailedCount = FailedCount + 1
                         return
                     end
@@ -49462,7 +49498,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     pcall(function()
                         Existing = Parent:FindFirstChild(Name)
                     end)
-                    local ReuseFolder = Existing ~= nil and Existing:IsA("Folder") and ClassName == "Folder"
+                    local ReuseContainer = Existing ~= nil and not IsScriptClass and Existing.ClassName == ClassName and IsContainerClass
                     if Existing and not ReuseFolder then
                         FailedCount = FailedCount + 1
                         return
@@ -49477,7 +49513,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             end
                             return
                         end
-                    elseif ClassName == "Folder" then
+                    else
                         local function HasRecoveredDescendant(Candidate, CandidateDepth)
                             if CandidateDepth > ReconCacheDepth or type(Candidate) ~= "table" then
                                 return false
@@ -49499,9 +49535,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             return
                         end
                     end
-                    local Object = ReuseFolder and Existing or nil
+                    local Object = ReuseContainer and Existing or nil
                     local CreateSuccess = true
-                    if not ReuseFolder then
+                    if not ReuseContainer then
                         CreateSuccess = pcall(function()
                         Object = Instance.new(ClassName)
                         Object.Name = Name
@@ -49552,13 +49588,11 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         FailedCount = FailedCount + 1
                         return
                     end
-                    if ClassName == "Folder" then
-                        if not ReuseFolder then
-                            RestoredFolderCount = RestoredFolderCount + 1
-                        end
-                    else
+                    if IsScriptClass then
                         RestoredCount = RestoredCount + 1
                         Main.__ValmDexReconHelpers.CountRecon(Object)
+                    elseif not ReuseContainer then
+                        RestoredFolderCount = RestoredFolderCount + 1
                     end
                     local Children = type(Node.Children) == "table" and Node.Children or {}
                     for _, ChildNode in ipairs(Children) do
@@ -53287,7 +53321,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     "Runtime closure detection: debug.getinfo / debug.info plus client script environment when exposed",
                     "References found: " .. tostring(#FoundPaths),
                     "Source-backed script objects created: " .. tostring(RefCreated),
-                    "Client-visible roots: " .. tostring(ScanRootsSummary),
+                    "Scanned service roots: " .. tostring(ScanRootsSummary),
                     "Server-only code cannot be read from the client. These paths come from references in client-visible scripts.",
                     "Reconstructed trees exist only in this client's local instance view.",
                     ""
@@ -53376,6 +53410,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 SourceRecords = {}
                 ReadableSourceByteCount = 0
                 ClientRunContextSourcesRead = 0
+                ServerRunContextSourcesRead = 0
                 ClientRunContextReferenceSources = 0
                 CrossMatch = false
                 InspectedFuncs = 0
@@ -53885,9 +53920,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Main.__ValmDexReconHelpers.AddOutput("Method: " .. ReconMethod)
                         Main.__ValmDexReconHelpers.AddOutput("Roots: " .. tostring(ScanRootsSummary))
                         Main.__ValmDexReconHelpers.AddOutput("Scripts queued: " .. tostring(TotalScripts) .. " | loaded modules: " .. tostring(ModuleCount))
-                        Main.__ValmDexReconHelpers.AddOutput("Client discovery now prioritizes PlayerScripts, PlayerGui, and ReplicatedStorage before Workspace.")
-                        Main.__ValmDexReconHelpers.AddOutput("CoreGui and CorePackages are skipped; ServerStorage and ServerScriptService contents are not read.")
-                        Main.__ValmDexReconHelpers.AddOutput("Server-only paths are inferred from client-visible references.")
+                        Main.__ValmDexReconHelpers.AddOutput("Discovery scans every accessible service tree, including ServerScriptService and ServerStorage when exposed by the runtime.")
+                        Main.__ValmDexReconHelpers.AddOutput("CoreGui and CorePackages are skipped. Server descendants hidden by Roblox replication remain unavailable to a client executor.")
+                        Main.__ValmDexReconHelpers.AddOutput("Readable server-side scripts, models, and other container classes are included whenever the runtime exposes them.")
                         Main.__ValmDexReconHelpers.AddOutput("")
                         if ReconMethod == "YSS V2" then
                             Main.__ValmDexReconHelpers.AddOutput("YSS V2 RECONSTRUCTION SCAN")
@@ -54017,8 +54052,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Main.__ValmDexReconHelpers.AddOutput("Observation window elapsed: " .. string.format("%.1f seconds", os.clock() - ObserveStarted))
                         Main.__ValmDexReconHelpers.AddOutput("Late-loaded client scripts/modules added: " .. tostring(LateScriptCount))
                         Main.__ValmDexReconHelpers.AddOutput("Late-loaded modules observed: " .. tostring(LateModuleCount))
-                        Main.__ValmDexReconHelpers.AddOutput("Final client-visible script queue: " .. tostring(TotalScripts))
-                        Main.__ValmDexReconHelpers.AddOutput("ServerStorage was not scanned directly; these results come from client-side references.")
+                        Main.__ValmDexReconHelpers.AddOutput("Final accessible script queue: " .. tostring(TotalScripts))
+                        Main.__ValmDexReconHelpers.AddOutput("ServerScriptService and ServerStorage were included whenever their descendants were exposed by the runtime.")
                         Main.__ValmDexReconHelpers.PutResults()
 
                         for Index, Object in ipairs(ActiveScripts) do
@@ -54036,9 +54071,19 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                                 end
                             end
                             local SourceEvidenceType = SourceClassName .. " source"
+
                             if SourceClassName == "Script" and ScriptRunContext == Enum.RunContext.Client then
+
                                 SourceEvidenceType = "Client RunContext Script source"
+
                                 ClientRunContextSourcesRead = ClientRunContextSourcesRead + 1
+
+                            elseif SourceClassName == "Script" then
+
+                                SourceEvidenceType = "Server / Legacy RunContext Script source"
+
+                                ServerRunContextSourcesRead = ServerRunContextSourcesRead + 1
+
                             end
                             local PathSegments = Main.__ValmDexReconHelpers.GetPathSegments(Object)
                             local SourceRootName = PathSegments[1] or "Unknown"
@@ -54313,14 +54358,16 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Main.__ValmDexReconHelpers.AddOutput("RECONSTRUCTION SUMMARY")
                         Main.__ValmDexReconHelpers.AddOutput("Scripts discovered: " .. tostring(TotalScripts))
                         Main.__ValmDexReconHelpers.AddOutput("Client RunContext Scripts queued: " .. tostring(ClientRunContextScriptCount))
+                        Main.__ValmDexReconHelpers.AddOutput("Server / Legacy RunContext Scripts queued: " .. tostring(ServerRunContextScriptCount))
                         Main.__ValmDexReconHelpers.AddOutput("Client RunContext Scripts read: " .. tostring(ClientRunContextSourcesRead))
+                        Main.__ValmDexReconHelpers.AddOutput("Server / Legacy RunContext Scripts read: " .. tostring(ServerRunContextSourcesRead))
                         Main.__ValmDexReconHelpers.AddOutput("Client RunContext Scripts referencing server services: " .. tostring(ClientRunContextReferenceSources))
                         Main.__ValmDexReconHelpers.AddOutput("Requested script limit: " .. (MaxScripts == 0 and "all discovered" or tostring(MaxScripts)))
                         Main.__ValmDexReconHelpers.AddOutput("Performance profile: " .. (HighLoadMode and "EXTREME LOAD (1500+)" or "STANDARD"))
                         Main.__ValmDexReconHelpers.AddOutput("Discovery object budget: " .. tostring(VisitLimit) .. " | remote inventory budget: " .. tostring(MaxRemoteScanObjects))
                         Main.__ValmDexReconHelpers.AddOutput("Objects discovered: " .. tostring(FoundCount))
                         Main.__ValmDexReconHelpers.AddOutput("Game objects visited: " .. tostring(ObjectCount))
-                        Main.__ValmDexReconHelpers.AddOutput("Client-visible roots: " .. tostring(ScanRootsSummary))
+                        Main.__ValmDexReconHelpers.AddOutput("Scanned service roots: " .. tostring(ScanRootsSummary))
                         Main.__ValmDexReconHelpers.AddOutput("Loaded module instances added: " .. tostring(ModuleCount))
                         Main.__ValmDexReconHelpers.AddOutput("Scripts with readable source: " .. tostring(DecompiledCount))
                         if ReconMethod == "Valm DeepDig" or ReconMethod == "Mix" then
