@@ -26751,7 +26751,7 @@ local function main()
 			Settings.BeautifyLocal.UnknownRenamingStyle = SelectedStyle
 			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
 		end)
-		AddText("Semantic names inferred from service calls, require module paths, identifier-like strings, properties and usage take priority. Legacy Unknown Renaming remains available in Legacy Renaming mode.")
+		AddText("Semantic names inferred from service calls, require module paths, identifier-like strings, properties and usage take priority. v1 / f1 (Decompiler) is always honored for unknown values and functions; other Unknown Renaming styles use Legacy Renaming mode.")
 		AddText("CallbackValue1-style names map to the Callback prefix; recovered placeholders map to Recovered; other generated locals map to Local. Prefixes and numeric formatting are customizable.")
 
 		AddSeperator("Dex Helper")
