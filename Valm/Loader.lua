@@ -46677,6 +46677,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 local FuncTokenIndex = nil
                 local ArgTokenIndex = nil
                 local IsMethodFunction = false
+                local MatchCount = 0
                 for Index, Token in ipairs(Tokens) do
                     if Token.Value == "function" then
                         local Cursor = Index + 1
@@ -46697,15 +46698,21 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                                 Cursor = Cursor + 1
                             end
                             if LastName == FunctionName and Tokens[Cursor] and Tokens[Cursor].Value == "(" then
+                                MatchCount += 1
+                                if MatchCount > 1 then
+                                    return nil
+                                end
                                 FuncTokenIndex = Index
                                 ArgTokenIndex = Cursor
                                 IsMethodFunction = HasMethodSep
-                                break
                             end
                         elseif CandidateName and CandidateName.Value == "(" and Tokens[Index - 1] and Tokens[Index - 1].Value == "=" and Tokens[Index - 2] and Tokens[Index - 2].Value == FunctionName then
+                            MatchCount += 1
+                            if MatchCount > 1 then
+                                return nil
+                            end
                             FuncTokenIndex = Index
                             ArgTokenIndex = Cursor
-                            break
                         end
                     end
                 end
@@ -47709,15 +47716,24 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Score += 3
                     end
                     local CandidateSourceText = string.lower(tostring(CandidateSourceName or ""))
-                    local CandidatePathText = string.lower(tostring(CandidateRuntimeFunctionSource or ""))
                     local NormalizedSourceName = CandidateSourceText:gsub("[^%w]", "")
-                    if TargetNormalized ~= "" and NormalizedSourceName:find(TargetNormalized, 1, true) then
+                    local SourceNameTargetMatch = false
+                    if #TargetNormalized >= 4 then
+                        for SourceSegment in CandidateSourceText:gmatch("[%w_]+") do
+                            if SourceSegment:gsub("[^%w]", "") == TargetNormalized then
+                                SourceNameTargetMatch = true
+                                break
+                            end
+                        end
+                    end
+                    if SourceNameTargetMatch then
                         Score += 24
+                    elseif TargetNormalized ~= "" and NormalizedSourceName:find(TargetNormalized, 1, true) then
+                        Score += 8
                     end
 
                     local SourcePathMatch = Main.__ValmDexReconHelpers.WordOverlap(TargetPathWords, Main.__ValmDexReconHelpers.GetWords(CandidateSourceName or ""))
                     local RuntimePathMatch = Main.__ValmDexReconHelpers.WordOverlap(TargetPathWords, Main.__ValmDexReconHelpers.GetWords(CandidateRuntimeFunctionSource or ""))
-                    local SourceNameTargetMatch = #TargetNormalized >= 4 and NormalizedSourceName:find(TargetNormalized, 1, true) ~= nil
                     local StrongSourceOrigin = math.max(SourcePathMatch, RuntimePathMatch) >= 0.62 or SourceNameTargetMatch
                     if SourcePathMatch >= 0.34 then
                         Score += math.min(20, math.floor(SourcePathMatch * 20))
@@ -47734,6 +47750,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Score += 20
                     end
 
+                    if not IsCurrentSource and not StrongSourceOrigin and (tonumber(MatchScore) or 0) < 110 then
+                        return
+                    end
                     if Score < 74 then
                         return
                     end
@@ -48494,6 +48513,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 local ExistingRecoveredSource = nil
                 local ExistingRecoveredAttributes = nil
                 local CachedSourceReused = false
+                local ExactSourceRecord = nil
+                local ExactSourceReused = false
                 local IsInferredRemoteEndpoint = PathParts[1] == "InferredRemoteHandlers"
                 if not IsInferredRemoteEndpoint and (ReconMethod == "Valm DeepDig" or ReconMethod == "YSS V2" or ReconMethod == "Mix") then
                     local ExistingServiceRoot = Main.__ValmDexReconHelpers.GetService(RootName)
@@ -48544,7 +48565,37 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             end
                         end
                     end
-                    if not CachedSourceReused then
+                    for _, Record in ipairs(SourceRecords) do
+                        local RecordClassName = tostring(Record.SourceClassName or "")
+                        if tostring(Record.SourceName or "") == OriginalPath
+                            and (RecordClassName == "Script" or RecordClassName == "LocalScript" or RecordClassName == "ModuleScript")
+                            and type(Record.Source) == "string"
+                            and Record.Source:match("%S")
+                            and #Record.Source <= MaxSingleSourceBytes
+                            and not Main.__ValmDexReconHelpers.IsSourceUnavailable(Record.Source) then
+                            ExactSourceRecord = Record
+                            break
+                        end
+                    end
+                    if ExactSourceRecord then
+                        ExistingRecoveredSource = ExactSourceRecord.Source
+                        ExistingRecoveredAttributes = {
+                            ValmSourceRecovered = true,
+                            ValmPartialSource = false,
+                            ValmMatchedFunctionName = "",
+                            ValmMatchedSourceName = OriginalPath,
+                            ValmMatchedSourceHash = Main.__ValmDexReconHelpers.ComputeSourceHash(ExactSourceRecord.Source),
+                            ValmMatchScore = 180,
+                            ValmMatchType = "exact source instance path",
+                            ValmSourceProvider = tostring(ExactSourceRecord.DecompileProvider or "unknown")
+                        }
+                        FunctionSourceName = OriginalPath
+                        ExtractName = ""
+                        FuncScore = 180
+                        FunctionMatchType = "exact source instance path"
+                        ExactSourceReused = true
+                    end
+                    if not CachedSourceReused and not ExactSourceReused then
                         ExtractedFunc, ExtractName, FunctionCode, FunctionSourceName, FuncScore, RuntimePrelude, RuntimeUpvalues, FunctionMatchType = Main.__ValmDexReconHelpers.FindReferenceFunction(FinalName, SourceAvailable and SourceCode or nil, SourceName, OriginalPath)
                     end
                 end
@@ -48659,8 +48710,15 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 end
 
                 local ClassName = RefClassHints[OriginalPath]
+                if ExactSourceRecord then
+                    ClassName = tostring(ExactSourceRecord.SourceClassName)
+                    RefClassHints[OriginalPath] = ClassName
+                    RefClassEvidence[OriginalPath] = "ExactSourceInstance"
+                    RefClassEvidenceScores[OriginalPath] = 180
+                end
                 local HasClassEvidence = ClassName == "Script" or ClassName == "LocalScript" or ClassName == "ModuleScript"
-                local ClassEvidence = IsRequired == true and "RequiredCall"
+                local ClassEvidence = ExactSourceRecord and "ExactSourceInstance"
+                    or IsRequired == true and "RequiredCall"
                     or HasClassEvidence and tostring(RefClassEvidence[OriginalPath] or "SourceClassEvidence")
                     or "ServiceDefaultFallback"
                 if not HasClassEvidence then
@@ -48765,7 +48823,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     if Existing and not IsOwnedReference then
                         return false, "an existing object occupies the inferred path"
                     end
-                    local KeepOldSource = OldMatch
+                    local KeepOldSource = not ExactSourceReused
+                        and OldMatch
                         and type(OldSource) == "string"
                         and OldSource:match("%S") ~= nil
                         and not Main.__ValmDexReconHelpers.IsSourceUnavailable(OldSource)
@@ -48792,7 +48851,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         MatchMetadata.MatchedSourceName = tostring(FunctionSourceName or SourceName or "")
                         MatchMetadata.RelatedFunctionCount = RelatedCount
                     end
-                    FinalSource = Main.__ValmDexReconHelpers.BeautifyRecoveredSource(FinalSource)
+                    if not ExactSourceReused then
+                        FinalSource = Main.__ValmDexReconHelpers.BeautifyRecoveredSource(FinalSource)
+                    end
                     if HasPartialSource then
                         FinalSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(FinalSource, OriginalPath)
                     else
