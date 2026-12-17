@@ -22361,10 +22361,14 @@ local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdent
     local ReplacementDetails = {}
     local ReplacementIndex = 0
     local ValueSettings = GetBeautifyValueSettings()
-    local UseDecompilerStyle = PreserveUnknownIdentifiers ~= true
-        and tostring(ValueSettings.UnknownRenamingStyle or "") == "v1 / f1 (Decompiler)"
+    local UnknownStyleName = tostring(ValueSettings.UnknownRenamingStyle or "v1 / f1 (Decompiler)")
+    local UseUnknownStyle = PreserveUnknownIdentifiers ~= true
     local ValueIndex = 0
     local FunctionIndex = 0
+    local TemporaryValueIndex = 0
+    local TemporaryFunctionIndex = 0
+    local UnknownValueIndex = 0
+    local UnknownFunctionIndex = 0
 
     local function PreviousSignificant(Index)
         Index -= 1
@@ -22382,8 +22386,86 @@ local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdent
         return Index, Tokens[Index]
     end
 
+    local function IsSelectedUnknownName(Name)
+        if not UseUnknownStyle then return false end
+        if UnknownStyleName == "v1 / f1 (Decompiler)" then
+            return Name:match("^[vf]%d+$") ~= nil
+        elseif UnknownStyleName == "t1 / ft1 (Temporary)" then
+            return Name:match("^t%d+$") ~= nil or Name:match("^ft%d+$") ~= nil
+        elseif UnknownStyleName == "u1 / uf1 (Unknown)" then
+            return Name:match("^u%d+$") ~= nil or Name:match("^uf%d+$") ~= nil
+        elseif UnknownStyleName == "r1 (Register)" then
+            return Name:match("^r%d+$") ~= nil
+        elseif UnknownStyleName == "Temp1" then
+            return Name:match("^Temp%d+$") ~= nil
+        elseif UnknownStyleName == "Unknown_1" then
+            return Name:match("^Unknown_%d+$") ~= nil
+        elseif UnknownStyleName == "L_NumberValues" or UnknownStyleName == "L_1" then
+            return Name:match("^L_%d+$") ~= nil
+        elseif UnknownStyleName == "LocalNumberValues" or UnknownStyleName == "Local_1" then
+            return Name:match("^Local_%d+$") ~= nil
+        elseif UnknownStyleName == "NumberValues" or UnknownStyleName == "Value1" then
+            return Name:match("^Value%d+$") ~= nil
+        elseif UnknownStyleName == "local_number_values" then
+            return Name:match("^local_value_%d+$") ~= nil
+        elseif UnknownStyleName == "numberValues" then
+            return Name:match("^value%d+$") ~= nil
+        end
+        return false
+    end
+
+    local function BuildUnknownStyleName(OriginalName)
+        local IsFunctionLike = IsFunctionIdentifier(OriginalName)
+        if not UseUnknownStyle then return "Object" end
+        if UnknownStyleName == "v1 / f1 (Decompiler)" then
+            if IsFunctionLike then
+                FunctionIndex += 1
+                return "f" .. tostring(FunctionIndex)
+            end
+            ValueIndex += 1
+            return "v" .. tostring(ValueIndex)
+        elseif UnknownStyleName == "t1 / ft1 (Temporary)" then
+            if IsFunctionLike then
+                TemporaryFunctionIndex += 1
+                return "ft" .. tostring(TemporaryFunctionIndex)
+            end
+            TemporaryValueIndex += 1
+            return "t" .. tostring(TemporaryValueIndex)
+        elseif UnknownStyleName == "u1 / uf1 (Unknown)" then
+            if IsFunctionLike then
+                UnknownFunctionIndex += 1
+                return "uf" .. tostring(UnknownFunctionIndex)
+            end
+            UnknownValueIndex += 1
+            return "u" .. tostring(UnknownValueIndex)
+        elseif UnknownStyleName == "r1 (Register)" then
+            ReplacementIndex += 1
+            return "r" .. tostring(ReplacementIndex)
+        elseif UnknownStyleName == "Temp1" then
+            ReplacementIndex += 1
+            return "Temp" .. tostring(ReplacementIndex)
+        elseif UnknownStyleName == "Unknown_1" then
+            ReplacementIndex += 1
+            return "Unknown_" .. tostring(ReplacementIndex)
+        elseif UnknownStyleName == "LocalNumberValues" or UnknownStyleName == "Local_1" then
+            ReplacementIndex += 1
+            return "Local_" .. tostring(ReplacementIndex)
+        elseif UnknownStyleName == "NumberValues" or UnknownStyleName == "Value1" then
+            ReplacementIndex += 1
+            return "Value" .. tostring(ReplacementIndex)
+        elseif UnknownStyleName == "local_number_values" then
+            ReplacementIndex += 1
+            return "local_value_" .. tostring(ReplacementIndex)
+        elseif UnknownStyleName == "numberValues" then
+            ReplacementIndex += 1
+            return "value" .. tostring(ReplacementIndex)
+        end
+        ReplacementIndex += 1
+        return "L_" .. tostring(ReplacementIndex)
+    end
+
     for _, Token in ipairs(Tokens) do
-        if Token.type == "name" and (not isAuto(Token.value) or (UseDecompilerStyle and Token.value:match("^[vf]%d+$"))) then
+        if Token.type == "name" and (not isAuto(Token.value) or IsSelectedUnknownName(Token.value)) then
             UsedNames[Token.value] = true
         end
     end
@@ -22609,72 +22691,22 @@ local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdent
     end
 
     local function BuildFallbackName(OriginalName, Candidate)
-        if UseDecompilerStyle then
-            local SemanticCandidate = Candidate or GetUsageCandidate(OriginalName)
-            local GenericCandidates = {
-                Variable = true,
-                Callback = true,
-                Function = true,
-                Value = true,
-                Number = true,
-                Text = true,
-                Boolean = true,
-                Result = true,
-                Success = true,
-                Module = true
-            }
-            if type(SemanticCandidate) == "string"
-                and SemanticCandidate:match("^[%a_][%w_]*$")
-                and not KW[SemanticCandidate]
-                and not GenericCandidates[SemanticCandidate]
-                and not UsedNames[SemanticCandidate] then
-                UsedNames[SemanticCandidate] = true
-                return SemanticCandidate
-            end
-            local BaseName
-            if IsFunctionIdentifier(OriginalName) then
-                FunctionIndex += 1
-                BaseName = "f" .. tostring(FunctionIndex)
-            else
-                ValueIndex += 1
-                BaseName = "v" .. tostring(ValueIndex)
-            end
-            while UsedNames[BaseName] do
-                if BaseName:sub(1, 1) == "f" then
-                    FunctionIndex += 1
-                    BaseName = "f" .. tostring(FunctionIndex)
-                else
-                    ValueIndex += 1
-                    BaseName = "v" .. tostring(ValueIndex)
-                end
-            end
-            UsedNames[BaseName] = true
-            return BaseName
-        end
-
-        local BaseName = Candidate or GetUsageCandidate(OriginalName)
+        local SemanticCandidate = Candidate or GetUsageCandidate(OriginalName)
         local GenericCandidates = {
-            Variable = true,
-            Callback = true,
-            Function = true,
-            Value = true,
-            Number = true,
-            Text = true,
-            Boolean = true,
-            Result = true,
-            Success = true,
-            Module = true
+            Variable = true, Callback = true, Function = true, Value = true, Number = true,
+            Text = true, Boolean = true, Result = true, Success = true, Module = true
         }
-        local CandidateIsUsable = type(BaseName) == "string"
-            and BaseName:match("^[%a_][%w_]*$")
-            and not KW[BaseName]
-        if not CandidateIsUsable or GenericCandidates[BaseName] then
-            BaseName = "Object"
-        end
-        BaseName = tostring(BaseName):gsub("[^%w_]", "")
+        local CandidateIsUsable = type(SemanticCandidate) == "string"
+            and SemanticCandidate:match("^[%a_][%w_]*$")
+            and not KW[SemanticCandidate]
+            and not GenericCandidates[SemanticCandidate]
+
+        local BaseName = CandidateIsUsable and SemanticCandidate or BuildUnknownStyleName(OriginalName)
+        BaseName = tostring(BaseName or "Object"):gsub("[^%w_]", "")
         if BaseName == "" or KW[BaseName] then
             BaseName = "Object"
         end
+
         local Result = BaseName
         local Suffix = 2
         while UsedNames[Result] or KW[Result] do
@@ -22686,7 +22718,7 @@ local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdent
     end
     for TokenIndex, Token in ipairs(Tokens) do
         if Token.type == "name" and isAuto(Token.value)
-            and not (UseDecompilerStyle and Token.value:match("^[vf]%d+$")) then
+            and not IsSelectedUnknownName(Token.value) then
             local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
             local NextIndex, Following = NextSignificant(TokenIndex)
             local IsMember = Previous and (Previous.value == "." or Previous.value == ":")
