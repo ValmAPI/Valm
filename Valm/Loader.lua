@@ -20391,8 +20391,8 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 		if HasSemanticName then
 			return StyledSemantic
 		end
-		if PreserveUnknownIdentifiers == true and type(OriginalName) == "string" and OriginalName ~= "" then
-			return OriginalName
+		if PreserveUnknownIdentifiers == true then
+			return "L_" .. tostring(NameIndex)
 		end
 		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
 			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
@@ -22134,15 +22134,15 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
     return table.concat(Output), #ReplacementDetails, ReplacementDetails
 end
 
-BeautifySource = function(Source, ForceGeneratedIdentifiers)
-    local Success, Output, RenameCount, RenameDetails, ReorganizedDeclarations = pcall(OriginalBeautifySource, Source, ForceGeneratedIdentifiers)
+BeautifySource = function(Source, ForceGeneratedIdentifiers, PreserveUnknownIdentifiers)
+    local Success, Output, RenameCount, RenameDetails, ReorganizedDeclarations = pcall(OriginalBeautifySource, Source, ForceGeneratedIdentifiers, PreserveUnknownIdentifiers)
     if not Success or type(Output) ~= "string" then
         Output = Source
         RenameCount = 0
         RenameDetails = {}
         ReorganizedDeclarations = false
     end
-    if ForceGeneratedIdentifiers == true and CountGeneratedIdentifierTokens(Output) > 0 then
+    if ForceGeneratedIdentifiers == true and PreserveUnknownIdentifiers ~= true and CountGeneratedIdentifierTokens(Output) > 0 then
         local FallbackBase = ReorganizedDeclarations and Source or Output
         local FallbackOutput, FallbackCount, FallbackDetails = ApplyValmGeneratedIdentifierFallback(FallbackBase)
         if FallbackCount > 0 then
