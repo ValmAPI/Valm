@@ -1541,7 +1541,7 @@ local function initAfterMain()
 end
 
 local function main()
-	local Console = {}
+	local ConsoleApp = {}
 
 	local window,ConsoleFrame
 
@@ -1555,7 +1555,7 @@ local function main()
 	window = Lib.Window.new()
 	window:SetTitle("Console")
 	window:Resize(500,400)
-	Console.Window = window
+	ConsoleApp.Window = window
 
 	-- StarterGui.ScreenGui.Console
 	ConsoleFrame = Instance.new("ImageButton", window.GuiElems.Content);
@@ -2330,7 +2330,7 @@ local function main()
 			end
 		end
 
-		Console.Write = function(Message)
+		ConsoleApp.Write = function(Message)
 			AppendConsoleOutput(tostring(Message or ""), Enum.MessageType.MessageOutput)
 		end
 
@@ -2360,7 +2360,7 @@ local function main()
 		end)
 	end
 
-	return Console
+	return ConsoleApp
 end
 
 return {InitDeps = initDeps, InitAfterMain = initAfterMain, Main = main}
