@@ -9535,6 +9535,7 @@ local function main()
 			self.ContentPane = guiMain.Content
 
 			local CurrentTheme = Settings.Theme or {}
+			local CurrentStyle = type(CurrentTheme.Style) == "table" and CurrentTheme.Style or {}
 			guiMain.BackgroundColor3 = CurrentTheme.Outline1 or Color3.fromRGB(33, 33, 33)
 			guiMain.BackgroundTransparency = 0
 			guiMain.BorderSizePixel = 0
@@ -9579,9 +9580,10 @@ local function main()
 				self.GuiElems.Title.Size = UDim2.new(1,-20,0,20)
 			end
 
-			if Settings.Window.Transparency then
-				self.GuiElems.Content.BackgroundTransparency = Settings.Window.Transparency
-				--self.GuiElems
+			local ContentTransparency = CurrentStyle.WindowTransparency
+			if ContentTransparency == nil then ContentTransparency = Settings.Window.Transparency end
+			if ContentTransparency ~= nil then
+				self.GuiElems.Content.BackgroundTransparency = ContentTransparency
 			end
 
 
@@ -10428,7 +10430,10 @@ local function main()
 			rightFrame.WindowResizer.Parent = nil
 			rightFrame.Parent = sidesGui
 
-			if Settings.Window.Transparency and Settings.Window.Transparency > 0 then
+			local WindowStyle = Settings.Theme and Settings.Theme.Style
+			local WindowTransparency = type(WindowStyle) == "table" and WindowStyle.WindowTransparency or nil
+			if WindowTransparency == nil then WindowTransparency = Settings.Window.Transparency end
+			if WindowTransparency and WindowTransparency > 0 then
 				leftSide.BackgroundTransparency = 1
 				rightSide.BackgroundTransparency = 1
 
@@ -10481,6 +10486,9 @@ local function main()
 
 		static.SetTheme = function(Palette)
 			if type(Palette) ~= "table" then return false end
+			local ThemeStyle = Settings.Theme and Settings.Theme.Style
+			local WindowTransparency = type(ThemeStyle) == "table" and ThemeStyle.WindowTransparency or nil
+			if WindowTransparency == nil then WindowTransparency = Settings.Window.Transparency end
 			theme.MainColor1 = Palette.Main1 or theme.MainColor1
 			theme.MainColor2 = Palette.ButtonHover or Palette.ListSelection or Palette.Main2 or theme.MainColor2
 			theme.Button = Palette.Button or theme.Button
@@ -10497,6 +10505,7 @@ local function main()
 			for _, Side in ipairs({leftSide, rightSide}) do
 				if Side.Frame then
 					Side.Frame.BackgroundColor3 = theme.RailColor
+					Side.Frame.BackgroundTransparency = WindowTransparency and WindowTransparency > 0 and 1 or 0
 					ApplyResizerColor(Side.Frame:FindFirstChild("Resizer"))
 				end
 				ApplyResizerColor(Side.WindowResizer)
@@ -10539,7 +10548,7 @@ local function main()
 					end
 					if Elements.Content then
 						Elements.Content.BackgroundColor3 = Palette.Main2 or theme.RailColor
-						Elements.Content.BackgroundTransparency = Settings.Window.Transparency or 0
+						Elements.Content.BackgroundTransparency = WindowTransparency or 0
 					end
 					if Elements.TopBar then
 						Elements.TopBar.BackgroundColor3 = Palette.Main1 or theme.MainColor1
@@ -25677,7 +25686,7 @@ local function main()
 		AddText("Choose the full Dex interface palette. Code syntax colors remain separate.")
 		local ThemeDesc = {
 			["Default Dark"] = "Graphite surfaces, neutral controls and clear contrast.",
-			Epimetheus = "Classic Dex graphite colors with translucent windows using the shared 0.2 default.",
+			Epimetheus = "Near-black Dex surfaces with translucent black content panels and subtle charcoal borders.",
 			Midnight = "Deep navy surfaces with cool blue accents.",
 			AMOLED = "True-black surfaces with minimal borders for OLED displays.",
 			Dracula = "Purple charcoal surfaces with violet highlights.",
@@ -26863,11 +26872,11 @@ local ThemePresets = (function()
 			Text = RGB(255, 255, 255), PlaceholderText = RGB(100, 100, 100), Important = RGB(255, 0, 0)
 		},
 		Epimetheus = {
-			Main1 = RGB(52, 52, 52), Main2 = RGB(45, 45, 45), Outline1 = RGB(33, 33, 33),
-			Outline2 = RGB(55, 55, 55), Outline3 = RGB(30, 30, 30), TextBox = RGB(38, 38, 38),
-			Menu = RGB(32, 32, 32), ListSelection = RGB(11, 90, 175), Button = RGB(60, 60, 60),
-			ButtonHover = RGB(68, 68, 68), ButtonPress = RGB(40, 40, 40), Highlight = RGB(75, 75, 75),
-			Text = RGB(255, 255, 255), PlaceholderText = RGB(100, 100, 100), Important = RGB(255, 0, 0)
+			Main1 = RGB(12, 12, 12), Main2 = RGB(0, 0, 0), Outline1 = RGB(0, 0, 0),
+			Outline2 = RGB(28, 28, 28), Outline3 = RGB(8, 8, 8), TextBox = RGB(5, 5, 5),
+			Menu = RGB(3, 3, 3), ListSelection = RGB(43, 43, 43), Button = RGB(17, 17, 17),
+			ButtonHover = RGB(34, 34, 34), ButtonPress = RGB(9, 9, 9), Highlight = RGB(48, 48, 48),
+			Text = RGB(245, 245, 245), PlaceholderText = RGB(128, 128, 128), Important = RGB(255, 0, 0)
 		},
 		Midnight = {
 			Main1 = RGB(34, 39, 56), Main2 = RGB(26, 31, 47), Outline1 = RGB(15, 19, 31),
@@ -27049,7 +27058,7 @@ end)()
 
 local ThemeStyles = {
 	["Default Dark"] = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
-	Epimetheus = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
+	Epimetheus = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5, WindowTransparency = 0.35},
 	Midnight = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.01, HeadingScale = 1.07, ScrollBarThickness = 6},
 	AMOLED = {FontName = "Code", HeadingFontName = "GothamBold", TextScale = 0.98, HeadingScale = 1.03, ScrollBarThickness = 4},
 	Dracula = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.02, HeadingScale = 1.08, ScrollBarThickness = 7},
