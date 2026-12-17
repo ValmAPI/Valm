@@ -47973,6 +47973,63 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     local ExistingIsContainer = not ExistingIsScript
                         and Main.__ValmDexReconHelpers.IsReconCacheContainerClass(Existing.ClassName)
                     if ExistingIsContainer then
+                        if ContainerClass and Existing.ClassName ~= ContainerClass and IsReference then
+                            local Replacement = nil
+                            local MovedChildren = {}
+                            local CreateSuccess, CreateError = pcall(function()
+                                Replacement = Instance.new(ContainerClass)
+                                Replacement.Name = tostring(Name)
+                                local ExistingAttributes = Existing:GetAttributes()
+                                for AttributeName, AttributeValue in pairs(ExistingAttributes) do
+                                    local AttributeType = type(AttributeValue)
+                                    if type(AttributeName) == "string" and AttributeName:match("^Valm[%w_]+$")
+                                        and (AttributeType == "string" or AttributeType == "number" or AttributeType == "boolean") then
+                                        Replacement:SetAttribute(AttributeName, AttributeValue)
+                                    end
+                                end
+                                Replacement:SetAttribute("ValmReconstructed", true)
+                                Replacement:SetAttribute("ValmLocalOnly", true)
+                                Replacement:SetAttribute("ValmReferenceOnly", true)
+                                Replacement:SetAttribute("ValmOriginalPath", tostring(OriginalPath or Name))
+                                Replacement:SetAttribute("ValmReferenceSource", tostring(SourceName or "Client-visible source"))
+                                Replacement.Parent = Parent
+                                if Replacement.Parent ~= Parent then
+                                    error("executor rejected replacement container parenting")
+                                end
+                                local ExistingChildren = Existing:GetChildren()
+                                for _, Child in ipairs(ExistingChildren) do
+                                    Child.Parent = Replacement
+                                    if Child.Parent ~= Replacement then
+                                        error("could not preserve a child while upgrading the reconstructed container")
+                                    end
+                                    MovedChildren[#MovedChildren + 1] = Child
+                                end
+                            end)
+                            if CreateSuccess and Replacement then
+                                local DestroySuccess = pcall(function()
+                                    Existing:Destroy()
+                                end)
+                                if DestroySuccess then
+                                    if CountAsReconstruction == true then
+                                        Main.__ValmDexReconHelpers.CountRecon(Replacement)
+                                    end
+                                    return Replacement
+                                end
+                                CreateSuccess = false
+                                CreateError = "could not replace the older reconstructed container"
+                            end
+                            for _, Child in ipairs(MovedChildren) do
+                                pcall(function()
+                                    Child.Parent = Existing
+                                end)
+                            end
+                            if Replacement then
+                                pcall(function()
+                                    Replacement:Destroy()
+                                end)
+                            end
+                            return nil, tostring(CreateError or "could not upgrade the reconstructed container")
+                        end
                         if CountAsReconstruction == true then
                             Main.__ValmDexReconHelpers.CountRecon(Existing)
                         end
