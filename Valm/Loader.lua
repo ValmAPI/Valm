@@ -26653,7 +26653,12 @@ local function main()
 		AddText("Default keeps the original Dex syntax colors.")
 
 		AddSeperator("Beautify Local")
-		Settings.BeautifyLocal = type(Settings.BeautifyLocal) == "table" and Settings.BeautifyLocal or {}
+		local ExistingBeautifySettings = type(Settings.BeautifyLocal) == "table" and Settings.BeautifyLocal or {}
+		Settings.BeautifyLocal = {
+			_Recurse = true,
+			VariableNameStyle = ExistingBeautifySettings.VariableNameStyle,
+			UnknownRenamingStyle = ExistingBeautifySettings.UnknownRenamingStyle
+		}
 		local VarStylesList = {"Shortcutted Case", "Pascal Case", "camel Case", "Snake Case", "Screaming Snake Case", "Flat Case", "lowercase", "UPPERCASE"}
 		local VarStyle = tostring(Settings.BeautifyLocal.VariableNameStyle or "Pascal Case")
 		if not table.find(VarStylesList, VarStyle) then
@@ -26667,12 +26672,6 @@ local function main()
 			Settings.BeautifyLocal.VariableNameStyle = SelectedStyle
 			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
 		end)
-
-        Settings.BeautifyLocal.ValueNamingMode = nil
-        Settings.BeautifyLocal.LocalValuePrefix = nil
-        Settings.BeautifyLocal.CallbackValuePrefix = nil
-        Settings.BeautifyLocal.RecoveredValuePrefix = nil
-        Settings.BeautifyLocal.ValueNumberFormat = nil
 
         local RenameStyles = {
             "v1 / f1 (Decompiler)",
