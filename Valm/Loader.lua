@@ -49563,7 +49563,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Existing = Parent:FindFirstChild(Name)
                     end)
                     local ReuseContainer = Existing ~= nil and not IsScriptClass and Existing.ClassName == ClassName and IsContainerClass
-                    if Existing and not ReuseFolder then
+                    if Existing and not ReuseContainer then
                         FailedCount = FailedCount + 1
                         return
                     end
