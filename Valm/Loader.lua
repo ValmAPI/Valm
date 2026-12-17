@@ -17447,6 +17447,9 @@ local function MatchGeneratedPrefix(Name, Prefix)
     if Name == CleanPrefix then
         return true
     end
+    if Name:sub(1, #CleanPrefix) ~= CleanPrefix then
+        return false
+    end
     local Remainder = Name:sub(#CleanPrefix + 1)
     return Remainder:match("^_?%d+$") ~= nil
 end
