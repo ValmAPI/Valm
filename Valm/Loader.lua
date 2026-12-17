@@ -24928,7 +24928,7 @@ end
 				CloseTabIcon.BackgroundTransparency = 1
 				CloseTabIcon.BorderSizePixel = 0
 				CloseTabIcon.Image = "rbxassetid://130629964514885"
-				CloseTabIcon.ImageColor3 = Color3.fromRGB(235, 235, 235)
+				CloseTabIcon.ImageColor3 = (Settings.Theme.Preset == "Light" or Settings.Theme.Preset == "Kitty") and Color3.new(0, 0, 0) or Color3.fromRGB(235, 235, 235)
 				CloseTabIcon.ImageTransparency = 0
 				CloseTabIcon.ScaleType = Enum.ScaleType.Fit
 				CloseTabIcon.Size = UDim2.new(1, 0, 1, 0)
@@ -24948,6 +24948,7 @@ end
 				TabIcon.Size = UDim2.new(0, 16, 0, 16)
 				TabIcon.ScaleType = Enum.ScaleType.Fit
 				TabIcon.ZIndex = TabButton.ZIndex + 1
+				TabIcon.ImageColor3 = (Settings.Theme.Preset == "Light" or Settings.Theme.Preset == "Kitty") and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
 				TabIcon.Parent = TabButton
 				local CanServerIcon = ScriptObject.ClassName == "Script" and Record.CanViewServer == true
 				if CanServerIcon then
