@@ -20975,12 +20975,6 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                                 }
                                 AddHint(ClassRoles[ClassName] or ClassName, 100)
                             end
-                        elseif KeybindMemberHints[Member.value] then
-                            AddHint("KeybindPayload", 78)
-                        elseif MemberHints[Member.value] then
-                            AddHint(MemberHints[Member.value], 36)
-                        elseif MethodHints[Member.value] then
-                            AddHint(MethodHints[Member.value], 34)
                         elseif Member.value == "WaitForChild" or Member.value == "FindFirstChild" then
                             local OpenIndex, OpenToken = nx(t, MemberIndex)
                             local ChildIndex, ChildToken = nx(t, OpenIndex)
@@ -20991,6 +20985,8 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                                 AddHint("RemoteEvents", 74)
                             elseif ChildName and (ChildName:lower():find("score", 1, true) or ChildName == "GameTime") then
                                 AddHint("MatchStats", 72)
+                            else
+                                AddHint("ChildContainer", 24)
                             end
                         elseif Member.value == "PivotTo" then
                             AddHint("Character", 72)
@@ -20998,6 +20994,12 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                             AddHint("TargetModel", 52)
                         elseif Member.value == "Position" then
                             AddHint("TargetPart", 48)
+                        elseif KeybindMemberHints[Member.value] then
+                            AddHint("KeybindPayload", 78)
+                        elseif MemberHints[Member.value] then
+                            AddHint(MemberHints[Member.value], 36)
+                        elseif MethodHints[Member.value] then
+                            AddHint(MethodHints[Member.value], 34)
                         elseif Member.value == "Disconnect" then
                             AddHint("Connection", 42)
                         elseif Member.value == "FireServer" or Member.value == "FireClient" or Member.value == "FireAllClients" then
@@ -21209,6 +21211,34 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                 end
             end
         end
+    end
+
+    local HasPartValidation = false
+    local HasDescendantValidation = false
+    local HasBooleanAssignment = false
+    for SearchIndex = math.max(1, TokenIndex - 240), math.min(#t, TokenIndex + 420) do
+        local SearchToken = t[SearchIndex]
+        if SearchToken.type == "name" and SearchToken.value == "IsA" then
+            local OpenIndex, OpenToken = nx(t, SearchIndex)
+            local ClassIndex, ClassToken = nx(t, OpenIndex)
+            if OpenToken and OpenToken.value == "(" and ClassToken and ClassToken.type == "string"
+                and strlit(ClassToken) == "BasePart" then
+                HasPartValidation = true
+            end
+        elseif SearchToken.type == "name" and SearchToken.value == "IsDescendantOf" then
+            HasDescendantValidation = true
+        end
+        if SearchToken.type == "name" and SearchToken.value == OriginalName then
+            local EqualIndex, EqualToken = nx(t, SearchIndex)
+            local ValueIndex, ValueToken = nx(t, EqualIndex)
+            if EqualToken and EqualToken.value == "=" and ValueToken
+                and (ValueToken.value == "true" or ValueToken.value == "false") then
+                HasBooleanAssignment = true
+            end
+        end
+    end
+    if HasPartValidation and HasDescendantValidation and HasBooleanAssignment then
+        AddHint("IsValidTarget", 96)
     end
 
     local SecondScore = 0
