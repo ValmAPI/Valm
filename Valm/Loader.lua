@@ -21876,14 +21876,14 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
             elseif LowerName:match("^arg_?%d+$") or LowerName:match("^param_?%d+$") then
                 BaseName = "ParameterValue" .. tostring(Digits or "")
             elseif LowerName:match("^v_?%d+$") or LowerName:match("^value%d+$") then
-                BaseName = "RecoveredValue" .. tostring(Digits or "")
+                BaseName = "RV" .. tostring(Digits or "")
             else
                 BaseName = "LocalValue" .. tostring(Digits or (ReplacementIndex + 1))
             end
         end
         BaseName = BaseName:gsub("[^%w_]", "")
         if BaseName == "" or KW[BaseName] then
-            BaseName = "RecoveredValue" .. tostring(ReplacementIndex + 1)
+            BaseName = "RV" .. tostring(ReplacementIndex + 1)
         end
         local Result = BaseName
         local Suffix = 2
@@ -44265,6 +44265,21 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             OutputText.Selectable = false
             OutputText.Parent = OutputArea
 
+            local CreditsLabel = Instance.new("TextLabel")
+            CreditsLabel.Name = "Credits"
+            CreditsLabel.BackgroundTransparency = 1
+            CreditsLabel.Position = UDim2.fromOffset(12, 246)
+            CreditsLabel.Size = UDim2.new(1, -24, 0, 34)
+            CreditsLabel.Font = Enum.Font.Gotham
+            CreditsLabel.Text = "Script Reconstructer was made by our team, Mistic.\nWe Are The Fedoras."
+            CreditsLabel.TextColor3 = MutedColor
+            CreditsLabel.TextSize = 9
+            CreditsLabel.TextWrapped = true
+            CreditsLabel.TextXAlignment = Enum.TextXAlignment.Left
+            CreditsLabel.TextYAlignment = Enum.TextYAlignment.Center
+            CreditsLabel.Visible = false
+            CreditsLabel.Parent = Panel
+
             local OutputFollowTail = true
             local OutputProgrammaticScroll = false
             local OutputRefreshGeneration = 0
@@ -45531,6 +45546,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 local Queue = {}
                 local QueueRootLabels = {}
                 local QueueSeen = {}
+                local ScannedRootLabels = {}
                 local QueueIndex = 1
                 local Traversed = 0
                 local Truncated = false
@@ -45597,6 +45613,12 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
 
                     local Object = Queue[QueueIndex]
                     local RootLabel = QueueRootLabels[QueueIndex] or "game"
+                    if not ScannedRootLabels[RootLabel] then
+                        ScannedRootLabels[RootLabel] = true
+                        pcall(function()
+                            print("[Valm] Scanning " .. tostring(RootLabel) .. "..")
+                        end)
+                    end
                     QueueIndex = QueueIndex + 1
                     Traversed = Traversed + 1
 
@@ -53160,10 +53182,11 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 StatusLabel.ZIndex = 4
                 EstimateLabel.ZIndex = 4
                 OutputArea.Visible = true
+                CreditsLabel.Visible = true
                 if not ScannerExpanded then
                     ScannerExpanded = true
-                    Panel.Size = UDim2.fromOffset(390, 250)
-                    Panel.Position = UDim2.new(0.5, -195, 0.5, -125)
+                    Panel.Size = UDim2.fromOffset(390, 286)
+                    Panel.Position = UDim2.new(0.5, -195, 0.5, -143)
                     OutputArea.Size = UDim2.new(1, -24, 0, 80)
                     RefreshOutputCanvas(OutputFollowTail)
                 end
