@@ -19254,7 +19254,20 @@ local function InferLocalFunctionName(Tokens, FunctionIndex, AssignedName)
     end
 
     local BodyText = string.lower(table.concat(BodyTokens, " "))
-    if BodyText:find("getplayers", 1, true)
+    if BodyText:find("pivotto", 1, true)
+        and BodyText:find("humanoidrootpart", 1, true)
+        and BodyText:find("position", 1, true)
+        and BodyText:find("isa", 1, true) then
+        return "TeleportCharacterToPart", FunctionEnd
+    elseif BodyText:find("teamcolor", 1, true)
+        and BodyText:find("score", 1, true)
+        and BodyText:find("character", 1, true) then
+        return "UpdateTeamScore", FunctionEnd
+    elseif BodyText:match("[%w_]+%s*%.%s*character")
+        and BodyText:match("[%w_]+%s*%(")
+        and BodyText:find("character", 1, true) then
+        return "TeleportPlayerToTarget", FunctionEnd
+    elseif BodyText:find("getplayers", 1, true)
         and BodyText:find("magnitude", 1, true)
         and BodyText:find("humanoidrootpart", 1, true) then
         return "FindNearestPlayer", FunctionEnd
@@ -20416,10 +20429,10 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 			return StyledSemantic
 		end
 		if PreserveUnknownIdentifiers == true then
-			return OriginalName
+			return ApplyVarStyle("Object")
 		end
 		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
-			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
+			return ApplyVarStyle("Object")
 		end
 		if UnknownStyleName == "v1 / f1 (Decompiler)" then
 			if IsFunctionLike then
@@ -20949,7 +20962,18 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                             local OpenIndex, Open = nx(t, MemberIndex)
                             local ClassIndex, ClassToken = nx(t, OpenIndex)
                             if Open and Open.value == "(" and ClassToken and ClassToken.type == "string" then
-                                AddHint(ReadClass(strlit(ClassToken)), 100)
+                                local ClassName = ReadClass(strlit(ClassToken))
+                                local ClassRoles = {
+                                    BasePart = "TargetPart",
+                                    Part = "TargetPart",
+                                    Model = "TargetModel",
+                                    Player = "Player",
+                                    Humanoid = "Humanoid",
+                                    Tool = "Tool",
+                                    RemoteEvent = "RemoteEvent",
+                                    RemoteFunction = "RemoteFunction"
+                                }
+                                AddHint(ClassRoles[ClassName] or ClassName, 100)
                             end
                         elseif KeybindMemberHints[Member.value] then
                             AddHint("KeybindPayload", 78)
@@ -20957,6 +20981,23 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                             AddHint(MemberHints[Member.value], 36)
                         elseif MethodHints[Member.value] then
                             AddHint(MethodHints[Member.value], 34)
+                        elseif Member.value == "WaitForChild" or Member.value == "FindFirstChild" then
+                            local OpenIndex, OpenToken = nx(t, MemberIndex)
+                            local ChildIndex, ChildToken = nx(t, OpenIndex)
+                            local ChildName = ChildToken and ChildToken.type == "string" and strlit(ChildToken) or nil
+                            if ChildName == "HumanoidRootPart" then
+                                AddHint("Character", 92)
+                            elseif ChildName and (ChildName:lower():find("remote", 1, true) or ChildName == "MainSync" or ChildName == "Winner") then
+                                AddHint("RemoteEvents", 74)
+                            elseif ChildName and (ChildName:lower():find("score", 1, true) or ChildName == "GameTime") then
+                                AddHint("MatchStats", 72)
+                            end
+                        elseif Member.value == "PivotTo" then
+                            AddHint("Character", 72)
+                        elseif Member.value == "IsDescendantOf" then
+                            AddHint("TargetModel", 52)
+                        elseif Member.value == "Position" then
+                            AddHint("TargetPart", 48)
                         elseif Member.value == "Disconnect" then
                             AddHint("Connection", 42)
                         elseif Member.value == "FireServer" or Member.value == "FireClient" or Member.value == "FireAllClients" then
@@ -22253,6 +22294,66 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         return nil
     end
 
+    local function GetUsageCandidate(OriginalName)
+        loc        local BaseName = Candidate or GetUsageCandidate(OriginalName)
+        local GenericCandidates = {
+            Variable = true, Callback = true, Function = true, Value = true, Number = true,
+            Text = true, Boolean = true, Result = true, Success = true, Module = true
+        }
+        local CandidateIsUsable = type(BaseName) == "string" and BaseName:match("^[%a_][%w_]*$") and not KW[BaseName]
+        if not CandidateIsUsable or GenericCandidates[BaseName] then
+            BaseName = "Object"
+        end
+  or Member.value == "FireServer" or Member.value == "Fire" then
+                            HasRemoteCalls = true
+                        elseif Member.value == "IsA" then
+                            local OpenIndex, OpenToken = NextSignificant(MemberIndex)
+                            local ClassIndex, ClassToken = NextSignificant(OpenIndex)
+                            if OpenToken and OpenToken.value == "(" and ClassToken and ClassToken.type == "string"
+                                and strlit(ClassToken) == "BasePart" then
+                                HasPartCheck = true
+                            end
+                        elseif Member.value == "IsDescendantOf" then
+                            HasDescendantCheck = true
+                        elseif Member.value == "Character" or Member.value == "TeamColor"
+                            or Member.value == "DisplayName" or Member.value == "UserId" then
+                            return "Player"
+                        end
+                    end
+                end
+            end
+        end
+        if ChildNames.MainSync and ChildNames.Winner then
+            return "RemoteEvents"
+        end
+        if HasScore and HasGameTime then
+            return "MatchStats"
+        end
+        if HasHumanoidRoot then
+            return "Character"
+        end
+        if HasRemoteCalls then
+            return "RemoteEvents"
+        end
+        if HasPartCheck and HasDescendantCheck then
+            return "TargetPart"
+        end
+        for Index, Token in ipairs(Tokens) do
+            if Token.type == "name" and Token.value == OriginalName then
+                for Cursor = math.max(1, Index - 32), Index - 1 do
+                    if Tokens[Cursor].value == "(" then
+                        local MethodIndex, MethodToken = PreviousSignificant(Cursor)
+                        if MethodToken and MethodToken.value == "IsDescendantOf" then
+                            return "TargetContainer"
+                        end
+                        break
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
     local function BuildFallbackName(OriginalName, Candidate)
         local BaseName = Candidate
         local GenericCandidates = {
@@ -22305,7 +22406,17 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
                 local Replacement = Replacements[Token.value]
                 if not Replacement then
                     ReplacementIndex += 1
-                    Replacement = BuildFallbackName(Token.value, GetSemanticCandidate(TokenIndex))
+                    local FunctionCandidate
+                    for FunctionIndex, FunctionToken in ipairs(Tokens) do
+                        if FunctionToken.type == "kw" and FunctionToken.value == "function" then
+                            local NameIndex, NameToken = NextSignificant(FunctionIndex)
+                            if NameToken and NameToken.type == "name" and NameToken.value == Token.value then
+                                FunctionCandidate = InferLocalFunctionName(Tokens, FunctionIndex, Token.value)
+                                break
+                            end
+                        end
+                    end
+                    Replacement = BuildFallbackName(Token.value, FunctionCandidate or GetSemanticCandidate(TokenIndex))
                     Replacements[Token.value] = Replacement
                     ReplacementDetails[#ReplacementDetails + 1] = {Original = Token.value, Replacement = Replacement}
                 end
@@ -22349,7 +22460,7 @@ BeautifySource = function(Source, ForceGeneratedIdentifiers, PreserveUnknownIden
         RenameDetails = {}
         ReorganizedDeclarations = false
     end
-    if ForceGeneratedIdentifiers == true and PreserveUnknownIdentifiers ~= true and CountGeneratedIdentifierTokens(Output) > 0 then
+    if ForceGeneratedIdentifiers == true and CountGeneratedIdentifierTokens(Output) > 0 then
         local FallbackBase = ReorganizedDeclarations and Source or Output
         local FallbackOutput, FallbackCount, FallbackDetails = ApplyValmGeneratedIdentifierFallback(FallbackBase)
         if FallbackCount > 0 then
