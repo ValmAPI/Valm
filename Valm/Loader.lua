@@ -22295,16 +22295,36 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
     end
 
     local function GetUsageCandidate(OriginalName)
-        loc        local BaseName = Candidate or GetUsageCandidate(OriginalName)
-        local GenericCandidates = {
-            Variable = true, Callback = true, Function = true, Value = true, Number = true,
-            Text = true, Boolean = true, Result = true, Success = true, Module = true
-        }
-        local CandidateIsUsable = type(BaseName) == "string" and BaseName:match("^[%a_][%w_]*$") and not KW[BaseName]
-        if not CandidateIsUsable or GenericCandidates[BaseName] then
-            BaseName = "Object"
-        end
-  or Member.value == "FireServer" or Member.value == "Fire" then
+        local ChildNames = {}
+        local HasHumanoidRoot = false
+        local HasScore = false
+        local HasGameTime = false
+        local HasRemoteCalls = false
+        local HasPartCheck = false
+        local HasDescendantCheck = false
+        local HasBooleanGuard = false
+        local HasWinnerSignal = false
+
+        for Index, Token in ipairs(Tokens) do
+            if Token.type == "name" and Token.value == OriginalName then
+                local PreviousIndex, Previous = PreviousSignificant(Index)
+                local NextIndex, Following = NextSignificant(Index)
+
+                if Following and (Following.value == "." or Following.value == ":") then
+                    local MemberIndex, Member = NextSignificant(NextIndex)
+                    if Member and Member.type == "name" then
+                        if Member.value == "WaitForChild" or Member.value == "FindFirstChild" then
+                            local OpenIndex, OpenToken = NextSignificant(MemberIndex)
+                            local ChildIndex, ChildToken = NextSignificant(OpenIndex)
+                            local ChildName = ChildToken and ChildToken.type == "string" and strlit(ChildToken) or nil
+                            if OpenToken and OpenToken.value == "(" and ChildName then
+                                ChildNames[ChildName] = true
+                                HasHumanoidRoot = HasHumanoidRoot or ChildName == "HumanoidRootPart"
+                                HasScore = HasScore or ChildName:lower():find("score", 1, true) ~= nil
+                                HasGameTime = HasGameTime or ChildName == "GameTime"
+                            end
+                        elseif Member.value == "FireClient" or Member.value == "FireAllClients"
+                            or Member.value == "FireServer" or Member.value == "Fire" then
                             HasRemoteCalls = true
                         elseif Member.value == "IsA" then
                             local OpenIndex, OpenToken = NextSignificant(MemberIndex)
@@ -22321,8 +22341,24 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
                         end
                     end
                 end
+
+                if Following and (Following.value == "==" or Following.value == "~=") then
+                    local ComparedIndex, Compared = NextSignificant(NextIndex)
+                    if Compared and (Compared.value == "true" or Compared.value == "false") then
+                        HasBooleanGuard = true
+                    end
+                end
+
+                if Previous and Previous.value == "(" then
+                    local CallIndex, CallToken = PreviousSignificant(PreviousIndex)
+                    local SeparatorIndex, Separator = PreviousSignificant(CallIndex)
+                    if CallToken and CallToken.value == "Fire" and Separator and Separator.value == ":" then
+                        HasWinnerSignal = true
+                    end
+                end
             end
         end
+
         if ChildNames.MainSync and ChildNames.Winner then
             return "RemoteEvents"
         end
@@ -22338,6 +22374,10 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         if HasPartCheck and HasDescendantCheck then
             return "TargetPart"
         end
+        if HasBooleanGuard and HasWinnerSignal then
+            return "WinnerAnnounced"
+        end
+
         for Index, Token in ipairs(Tokens) do
             if Token.type == "name" and Token.value == OriginalName then
                 for Cursor = math.max(1, Index - 32), Index - 1 do
@@ -22351,46 +22391,44 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
                 end
             end
         end
+
         return nil
     end
 
     local function BuildFallbackName(OriginalName, Candidate)
-        local BaseName = Candidate
+        local BaseName = Candidate or GetUsageCandidate(OriginalName)
         local GenericCandidates = {
-            Variable = true, Callback = true, Function = true, Value = true, Number = true,
-            Text = true, Boolean = true, Result = true, Success = true, Module = true
+            Variable = true,
+            Callback = true,
+            Function = true,
+            Value = true,
+            Number = true,
+            Text = true,
+            Boolean = true,
+            Result = true,
+            Success = true,
+            Module = true
         }
-        local CandidateIsUsable = type(BaseName) == "string" and BaseName:match("^[%a_][%w_]*$") and not KW[BaseName]
-        local NeedsGenericName = not CandidateIsUsable or GenericCandidates[BaseName]
-        local ValueSettings = GetBeautifyValueSettings()
-        if NeedsGenericName then
-            if ValueSettings.ValueNamingMode ~= "Legacy Renaming" then
-                local ValueKind = GetGeneratedValueKind(OriginalName) or "LocalValue"
-                BaseName = BuildGeneratedValueName(ValueKind, ReplacementIndex, ValueSettings)
-            else
-                local LowerName = tostring(OriginalName):lower()
-                local Digits = tostring(OriginalName):match("(%d+)$")
-                if LowerName:match("^callback%d*$") or LowerName:match("^callbackvalue_?%d*$") then
-                    BaseName = "CallbackValue" .. tostring(Digits or (ReplacementIndex + 1))
-                elseif LowerName:match("^arg_?%d+$") or LowerName:match("^param_?%d+$") then
-                    BaseName = "ParameterValue" .. tostring(Digits or "")
-                elseif LowerName:match("^v_?%d+$") or LowerName:match("^value%d+$") or LowerName:match("^recoveredvalue_?%d*$") then
-                    BaseName = "RecoveredValue" .. tostring(Digits or (ReplacementIndex + 1))
-                else
-                    BaseName = "LocalValue" .. tostring(Digits or (ReplacementIndex + 1))
-                end
-            end
+        local CandidateIsUsable = type(BaseName) == "string"
+            and BaseName:match("^[%a_][%w_]*$")
+            and not KW[BaseName]
+
+        if not CandidateIsUsable or GenericCandidates[BaseName] then
+            BaseName = "Object"
         end
-        BaseName = tostring(BaseName or ""):gsub("[^%w_]", "")
+
+        BaseName = tostring(BaseName):gsub("[^%w_]", "")
         if BaseName == "" or KW[BaseName] then
-            BaseName = BuildGeneratedValueName("RecoveredValue", ReplacementIndex, ValueSettings)
+            BaseName = "Object"
         end
+
         local Result = BaseName
         local Suffix = 2
         while UsedNames[Result] or KW[Result] do
             Result = BaseName .. tostring(Suffix)
             Suffix += 1
         end
+
         UsedNames[Result] = true
         return Result
     end
