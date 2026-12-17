@@ -25677,6 +25677,7 @@ local function main()
 		AddText("Choose the full Dex interface palette. Code syntax colors remain separate.")
 		local ThemeDesc = {
 			["Default Dark"] = "Graphite surfaces, neutral controls and clear contrast.",
+			Epimetheus = "Classic Dex graphite colors with translucent windows using the shared 0.2 default.",
 			Midnight = "Deep navy surfaces with cool blue accents.",
 			AMOLED = "True-black surfaces with minimal borders for OLED displays.",
 			Dracula = "Purple charcoal surfaces with violet highlights.",
@@ -25703,7 +25704,7 @@ local function main()
 			Cyberpunk = "Near-black violet panels with neon cyan and pink accents.",
 			Obsidian = "Minimal graphite surfaces with monochrome steel highlights."
 		}
-		local InterfaceTheme = AddDropdown("Interface Theme", {"Default Dark", "Midnight", "AMOLED", "Dracula", "Nord", "Ocean", "Light", "Kitty", "Sakura", "Lavender", "Peach", "Matcha", "Aurora", "Cyberpunk", "Obsidian", "Slate", "Gruvbox", "Solarized Dark", "Tokyo Night", "Catppuccin Mocha", "Rosé Pine", "Emerald", "Crimson", "Crimson Night", "Blood Moon", "Ruby", "Custom"}, Settings.Theme.Preset or "Default Dark", false, 150)
+		local InterfaceTheme = AddDropdown("Interface Theme", {"Default Dark", "Epimetheus", "Midnight", "AMOLED", "Dracula", "Nord", "Ocean", "Light", "Kitty", "Sakura", "Lavender", "Peach", "Matcha", "Aurora", "Cyberpunk", "Obsidian", "Slate", "Gruvbox", "Solarized Dark", "Tokyo Night", "Catppuccin Mocha", "Rosé Pine", "Emerald", "Crimson", "Crimson Night", "Blood Moon", "Ruby", "Custom"}, Settings.Theme.Preset or "Default Dark", false, 150)
 		local ThemePreview = AddText(ThemeDesc[Settings.Theme.Preset or "Default Dark"] or "Custom accent color with the Default Dark interface style.")
 		InterfaceTheme.OnSelect:Connect(function()
 			local SelectedTheme = InterfaceTheme.Selected or "Default Dark"
@@ -26861,6 +26862,13 @@ local ThemePresets = (function()
 			ButtonHover = RGB(68, 68, 68), ButtonPress = RGB(40, 40, 40), Highlight = RGB(75, 75, 75),
 			Text = RGB(255, 255, 255), PlaceholderText = RGB(100, 100, 100), Important = RGB(255, 0, 0)
 		},
+		Epimetheus = {
+			Main1 = RGB(52, 52, 52), Main2 = RGB(45, 45, 45), Outline1 = RGB(33, 33, 33),
+			Outline2 = RGB(55, 55, 55), Outline3 = RGB(30, 30, 30), TextBox = RGB(38, 38, 38),
+			Menu = RGB(32, 32, 32), ListSelection = RGB(11, 90, 175), Button = RGB(60, 60, 60),
+			ButtonHover = RGB(68, 68, 68), ButtonPress = RGB(40, 40, 40), Highlight = RGB(75, 75, 75),
+			Text = RGB(255, 255, 255), PlaceholderText = RGB(100, 100, 100), Important = RGB(255, 0, 0)
+		},
 		Midnight = {
 			Main1 = RGB(34, 39, 56), Main2 = RGB(26, 31, 47), Outline1 = RGB(15, 19, 31),
 			Outline2 = RGB(53, 61, 83), Outline3 = RGB(18, 23, 37), TextBox = RGB(25, 31, 47),
@@ -27041,6 +27049,7 @@ end)()
 
 local ThemeStyles = {
 	["Default Dark"] = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
+	Epimetheus = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
 	Midnight = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.01, HeadingScale = 1.07, ScrollBarThickness = 6},
 	AMOLED = {FontName = "Code", HeadingFontName = "GothamBold", TextScale = 0.98, HeadingScale = 1.03, ScrollBarThickness = 4},
 	Dracula = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.02, HeadingScale = 1.08, ScrollBarThickness = 7},
@@ -35803,6 +35812,7 @@ ____   ____      .__
 		}
 		local DexThemes = {
 			["default dark"] = "Default Dark",
+			epimetheus = "Epimetheus",
 			dark = "Default Dark",
 			light = "Light",
 			amoled = "AMOLED",
