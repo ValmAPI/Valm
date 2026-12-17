@@ -22015,28 +22015,31 @@ local function NormalizeReconstructionBody(Source)
     return Body
 end
 
-local function ComposeReconstructionHeader(Source, IsFullyRecovered)
+local function ComposeReconstructionHeader(Source, IsFullyRecovered, ScriptPath)
     if type(Source) ~= "string" or not Source:match("%S") then
         return Source
     end
     local Body = NormalizeReconstructionBody(Source)
     local SelectedHeader = IsFullyRecovered == true and FullyRecoveredSourceHeader or ReconstructionHeader
+    local CleanScriptPath = tostring(ScriptPath or ""):gsub("[%c]+", " "):gsub("%s+", " "):sub(1, 512)
+    local PathHeader = CleanScriptPath ~= "" and ("\n-- Script Path: " .. CleanScriptPath) or ""
+    local CompleteHeader = SelectedHeader .. PathHeader
     if Body == "" then
-        return SelectedHeader
+        return CompleteHeader
     end
-    return SelectedHeader .. "\n\n" .. Body
+    return CompleteHeader .. "\n\n" .. Body
 end
 
-local function EnsureReconstructionHeader(Source)
-    return ComposeReconstructionHeader(Source, false)
+local function EnsureReconstructionHeader(Source, ScriptPath)
+    return ComposeReconstructionHeader(Source, false, ScriptPath)
 end
 
-local function EnsureYSSReconstructionHeader(Source)
-    return ComposeReconstructionHeader(Source, false)
+local function EnsureYSSReconstructionHeader(Source, ScriptPath)
+    return ComposeReconstructionHeader(Source, false, ScriptPath)
 end
 
-local function EnsureRecoveredSourceHeader(Source)
-    return ComposeReconstructionHeader(Source, true)
+local function EnsureRecoveredSourceHeader(Source, ScriptPath)
+    return ComposeReconstructionHeader(Source, true, ScriptPath)
 end
 
 local function BeautifyRecoveredSource(Source)
@@ -43946,10 +43949,11 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader = ScriptViewerReconstructionApi.EnsureRecoveredSourceHeader
             Main.__ValmDexReconHelpers.EnsureProvenanceHeader = function(Source, Attributes)
                 local SourceAttributes = type(Attributes) == "table" and Attributes or {}
+                local ScriptPath = tostring(SourceAttributes.ValmOriginalPath or "")
                 if SourceAttributes.ValmSourceRecovered == true and SourceAttributes.ValmPartialSource == false then
-                    return Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(Source)
+                    return Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(Source, ScriptPath)
                 end
-                return Main.__ValmDexReconHelpers.EnsureReconstructionHeader(Source)
+                return Main.__ValmDexReconHelpers.EnsureReconstructionHeader(Source, ScriptPath)
             end
             Main.__ValmDexReconHelpers.ReconstructionHeader = ScriptViewerReconstructionApi.ReconstructionHeader
             local ScannerGui = Instance.new("ScreenGui")
@@ -45483,8 +45487,19 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     AddRoot(Main.__ValmDexReconHelpers.GetService("StarterPack"), "StarterPack")
                     AddRoot(Main.__ValmDexReconHelpers.GetService("Workspace"), "Workspace")
                     AddRoot(Main.__ValmDexReconHelpers.GetService("Players"), "Players")
-                    for _, ServiceName in ipairs({"RobloxReplicatedStorage", "Lighting", "SoundService", "TextChatService", "Teams"}) do
-                        AddRoot(Main.__ValmDexReconHelpers.GetService(ServiceName), ServiceName)
+                    for _, ServiceName in ipairs({"RobloxReplicatedStorage", "HttpRbxApiService", "TestService", "Lighting", "SoundService", "TextChatService", "Teams"}) do
+                        local ServiceObject = Main.__ValmDexReconHelpers.GetService(ServiceName)
+                        if not ServiceObject then
+                            pcall(function()
+                                ServiceObject = game:FindFirstChild(ServiceName)
+                            end)
+                        end
+                        AddRoot(ServiceObject, ServiceName)
+                        if not ServiceObject then
+                            pcall(function()
+                                print("[Valm] Service unavailable: " .. ServiceName .. " (not exposed to this client)")
+                            end)
+                        end
                     end
                 end
 
@@ -47526,9 +47541,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 if DesiredClass and type(RecoveredSource) == "string" then
                     RecoveredSource = Main.__ValmDexReconHelpers.BeautifyRecoveredSource(RecoveredSource)
                     if Metadata.IsPartialSource == true then
-                        RecoveredSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(RecoveredSource)
+                        RecoveredSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(RecoveredSource, OriginalPath or Name)
                     else
-                        RecoveredSource = Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(RecoveredSource)
+                        RecoveredSource = Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(RecoveredSource, OriginalPath or Name)
                     end
                 end
                 local HasNewRecoveredSource = DesiredClass ~= nil
@@ -48345,9 +48360,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     RuntimePrelude
                 )
                 if HasPartialSource then
-                    FinalSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(FinalSource)
+                    FinalSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(FinalSource, OriginalPath)
                 else
-                    FinalSource = Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(FinalSource)
+                    FinalSource = Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(FinalSource, OriginalPath)
                 end
                 if type(FinalSource) ~= "string" or not FinalSource:match("%S") then
                     return false, "Skipped: no recovered source was available to write", MatchMetadata
@@ -48454,9 +48469,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     end
                     FinalSource = Main.__ValmDexReconHelpers.BeautifyRecoveredSource(FinalSource)
                     if HasPartialSource then
-                        FinalSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(FinalSource)
+                        FinalSource = Main.__ValmDexReconHelpers.EnsureReconstructionHeader(FinalSource, OriginalPath)
                     else
-                        FinalSource = Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(FinalSource)
+                        FinalSource = Main.__ValmDexReconHelpers.EnsureRecoveredSourceHeader(FinalSource, OriginalPath)
                     end
                     local FinalSourceHash = Main.__ValmDexReconHelpers.ComputeSourceHash(FinalSource)
                     local ExistingSourceHash = OldSourceHash ~= "" and OldSourceHash or Main.__ValmDexReconHelpers.ComputeSourceHash(OldSource)
