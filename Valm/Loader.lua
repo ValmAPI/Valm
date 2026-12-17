@@ -46488,9 +46488,6 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             end
 
             Main.__ValmDexReconHelpers.DecompileForRecon = function(Object)
-                if Main.__ValmDexReconHelpers.InServerService(Object) then
-                    return nil, "server-only script source is not inspected; only references from client-visible scripts are reconstructed"
-                end
                 if typeof(Object) ~= "Instance" or not Main.__ValmDexReconHelpers.IsScript(Object) then
                     return nil, "target is not a readable script instance"
                 end
@@ -53993,8 +53990,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         Main.__ValmDexReconHelpers.AddOutput("")
                         if ReconMethod == "YSS V2" then
                             Main.__ValmDexReconHelpers.AddOutput("YSS V2 RECONSTRUCTION SCAN")
-                            Main.__ValmDexReconHelpers.AddOutput("Checking script paths and references found in client code.")
-                            Main.__ValmDexReconHelpers.AddOutput("Server service paths are based on references found in client code.")
+                            Main.__ValmDexReconHelpers.AddOutput("Checking script paths and references found in every readable source.")
+                            Main.__ValmDexReconHelpers.AddOutput("Server service paths can be discovered from both server-side and client-side references.")
                         else
                             Main.__ValmDexReconHelpers.AddOutput("SCANNED BY VALM V1.5 SCANNER")
                             Main.__ValmDexReconHelpers.AddOutput("Collecting service aliases, paths, require chains, and script references from readable source.")
@@ -54003,7 +54000,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             Main.__ValmDexReconHelpers.AddOutput("Function scanning is on. Ctrl+Shift+G toggles it; Ctrl+Shift+R toggles remote inventory.")
                             if ReconMethod == "Mix" then
                                 Main.__ValmDexReconHelpers.AddOutput("MIX MODE PIPELINE: Valm V1.5 static scan -> Valm DeepDig source analysis -> YSS V1 -> YSS V2 -> DeepDig function matching.")
-                                Main.__ValmDexReconHelpers.AddOutput("All four scanner passes run independently over the same collected client-visible source records.")
+                                Main.__ValmDexReconHelpers.AddOutput("All four scanner passes run independently over the same collected accessible source records, including readable server-side scripts.")
                             end
                             if ScanRemoteInventoryEnabled then
                                 Main.__ValmDexReconHelpers.StartRemoteLog()
@@ -54039,14 +54036,8 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             if not ClassSuccess or ScanScriptTypeSelection[ClassName] ~= true then
                                 return
                             end
-                            if Main.__ValmDexReconHelpers.InServerService(Object) or Main.__ValmDexReconHelpers.IsCoreRuntimeObject(Object) then
+                            if Main.__ValmDexReconHelpers.IsCoreRuntimeObject(Object) then
                                 return
-                            end
-                            if ClassName == "Script" then
-                                local RunContextOk, RunContext = pcall(GetRunContext, Object)
-                                if not RunContextOk or RunContext ~= Enum.RunContext.Client then
-                                    return
-                                end
                             end
                             if MaxScripts > 0 and #ActiveScripts >= MaxScripts then
                                 ScanTruncated = true
@@ -54101,7 +54092,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             local Remaining = math.max(0, math.ceil(ObserveDeadline - CurrentTime))
                             if CurrentTime - LastStatus >= 0.75 then
                                 LastStatus = CurrentTime
-                                Main.__ValmDexReconHelpers.PutStatus("Observing client scripts/modules · " .. tostring(Remaining) .. "s left · " .. tostring(#ActiveScripts) .. " discovered")
+                                Main.__ValmDexReconHelpers.PutStatus("Observing accessible scripts/modules · " .. tostring(Remaining) .. "s left · " .. tostring(#ActiveScripts) .. " discovered")
                                 Main.__ValmDexReconHelpers.PutEstimate("monitoring late-loaded scripts and map transitions...")
                                 Main.__ValmDexReconHelpers.PutResults()
                             end
@@ -54117,7 +54108,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         TotalScripts = #ActiveScripts
                         ModuleCount = ModuleCount + LateModuleCount
                         Main.__ValmDexReconHelpers.AddOutput("Observation window elapsed: " .. string.format("%.1f seconds", os.clock() - ObserveStarted))
-                        Main.__ValmDexReconHelpers.AddOutput("Late-loaded client scripts/modules added: " .. tostring(LateScriptCount))
+                        Main.__ValmDexReconHelpers.AddOutput("Late-loaded accessible scripts/modules added: " .. tostring(LateScriptCount))
                         Main.__ValmDexReconHelpers.AddOutput("Late-loaded modules observed: " .. tostring(LateModuleCount))
                         Main.__ValmDexReconHelpers.AddOutput("Final accessible script queue: " .. tostring(TotalScripts))
                         Main.__ValmDexReconHelpers.AddOutput("ServerScriptService and ServerStorage were included whenever their descendants were exposed by the runtime.")
@@ -54174,7 +54165,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                                 local HasServerReferenceText = DecompiledSource:find("ServerScriptService", 1, true) ~= nil or DecompiledSource:find("ServerStorage", 1, true) ~= nil
                                 if SourceClassName == "Script" and ScriptRunContext == Enum.RunContext.Client and HasServerReferenceText then
                                     ClientRunContextReferenceSources = ClientRunContextReferenceSources + 1
-                                    Main.__ValmDexReconHelpers.AddOutput("CLIENT RUNCONTEXT REFERENCE: " .. SourceName .. " | DeepDig is investigating its ServerStorage / ServerScriptService references.")
+                                    Main.__ValmDexReconHelpers.AddOutput("SERVER SERVICE REFERENCE: " .. SourceName .. " | DeepDig is resolving ServerStorage / ServerScriptService paths.")
                                 end
                                 local SourceFuncs = {}
                                 local SourceTokens = nil
