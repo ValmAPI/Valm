@@ -21878,7 +21878,7 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
             elseif LowerName:match("^v_?%d+$") or LowerName:match("^value%d+$") then
                 BaseName = "RV" .. tostring(Digits or "")
             else
-                BaseName = "LocalValue" .. tostring(Digits or (ReplacementIndex + 1))
+                BaseName = "LV" .. tostring(Digits or (ReplacementIndex + 1))
             end
         end
         BaseName = BaseName:gsub("[^%w_]", "")
