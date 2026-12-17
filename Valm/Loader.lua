@@ -44155,7 +44155,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             ScanLimitInput.ClearTextOnFocus = false
             ScanLimitInput.Font = Enum.Font.GothamMedium
             ScanLimitInput.PlaceholderText = "0 = all"
-            ScanLimitInput.Text = "1800"
+            ScanLimitInput.Text = "0"
             ScanLimitInput.TextColor3 = TextColor
             ScanLimitInput.PlaceholderColor3 = MutedColor
             ScanLimitInput.TextSize = 11
@@ -44438,9 +44438,9 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             local UnsupportedOpcodeLogged = false
             local YieldEvery = 8
             local MaxOutputLines = 3000
-            local VisitLimit = 250000
-            local MaxScriptObjects = 5000
-            local MaxScripts = 5000
+            local VisitLimit = 1000000
+            local MaxScriptObjects = 50000
+            local MaxScripts = 0
             local ScanModules = true
             local ScanGcReferences = true
             local ScanRemoteInventoryEnabled = true
@@ -44538,14 +44538,14 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             local ClosuresSeen = 0
             local ClosuresFound = 0
             local ClosureCache = setmetatable({}, {__mode = "k"})
-            local MaxFuncSources = 160
+            local MaxFuncSources = 320
             local HighLoadMode = false
             local DiscoveryBatchSize = 1500
             local RemoteBatchSize = 1200
             local MaxRemoteScanObjects = 60000
             local MaxGcInspectionObjects = 60000
-            local MaxReadableSourceBytes = 48 * 1024 * 1024
-            local MaxSingleSourceBytes = 524288
+            local MaxReadableSourceBytes = 128 * 1024 * 1024
+            local MaxSingleSourceBytes = 2 * 1024 * 1024
             local MaxDeepFunctionsPerScript = 64
             local MaxTotalDeepFunctionChecks = 6000
             local MaxDeepFunctionSourceBytes = 524288
@@ -45653,7 +45653,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 if type(GetNilObjects) == "function" and not StopRequested then
                     local NilSuccess, NilInstances = pcall(GetNilObjects)
                     if NilSuccess and type(NilInstances) == "table" then
-                        local NilLimit = HighLoadMode and math.min(#NilInstances, 6000) or #NilInstances
+                        local NilLimit = HighLoadMode and math.min(#NilInstances, 40000) or #NilInstances
                         for NilIndex = 1, NilLimit do
                             local NilObject = NilInstances[NilIndex]
                             if StopRequested then
@@ -45690,7 +45690,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     if type(GetLoadedModule) == "function" then
                         local ModulesSuccess, Modules = pcall(GetLoadedModule)
                         if ModulesSuccess and type(Modules) == "table" then
-                            local LoadedModuleLimit = HighLoadMode and math.min(#Modules, 2500) or #Modules
+                            local LoadedModuleLimit = HighLoadMode and math.min(#Modules, 30000) or #Modules
                             for ModuleIndex = 1, LoadedModuleLimit do
                                 local ModuleObject = Modules[ModuleIndex]
                                 if StopRequested then
@@ -52434,11 +52434,11 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 local StringsScanned = 0
                 local RuntimeTableSeen = {}
                 local RuntimeTableCount = 0
-                local RuntimeTableLimit = HighLoadMode and 180 or 900
+                local RuntimeTableLimit = HighLoadMode and 300 or 900
                 local RuntimeStringSeen = {}
                 local RuntimeStringCount = 0
-                local RuntimeStringLimit = HighLoadMode and 320 or 1800
-                local TableBudget = HighLoadMode and 600 or 4200
+                local RuntimeStringLimit = HighLoadMode and 600 or 1800
+                local TableBudget = HighLoadMode and 1400 or 4200
 
                 local function ScanRuntimeText(Value, SourceLabel)
                     if type(Value) ~= "string" or Value == "" or #Value > 524288 then
@@ -52482,13 +52482,13 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
 
                 local MaxGcObjects = math.min(#Objects, MaxGcInspectionObjects)
                 local UpvaluesSeen = 0
-                local MaxUpvalues = HighLoadMode and 0 or (MaxGcObjects >= 30000 and 120 or 260)
+                local MaxUpvalues = HighLoadMode and 80 or (MaxGcObjects >= 30000 and 120 or 260)
                 local UnknownFunctionChecks = 0
-                local MaxUnknownFunctionChecks = HighLoadMode and 0 or (MaxGcObjects >= 30000 and 140 or 320)
-                local MaxConstantsPerFunction = HighLoadMode and 0 or 8
-                local MaxTotalConstants = HighLoadMode and 0 or (MaxGcObjects >= 30000 and 2400 or 4200)
-                local MaxConstantFunctions = HighLoadMode and 0 or (MaxGcObjects >= 30000 and 140 or 220)
-                local MaxRuntimeSourcePasses = HighLoadMode and 0 or (MaxGcObjects >= 30000 and 90 or 160)
+                local MaxUnknownFunctionChecks = HighLoadMode and 120 or (MaxGcObjects >= 30000 and 140 or 320)
+                local MaxConstantsPerFunction = HighLoadMode and 4 or 8
+                local MaxTotalConstants = HighLoadMode and 1200 or (MaxGcObjects >= 30000 and 2400 or 4200)
+                local MaxConstantFunctions = HighLoadMode and 120 or (MaxGcObjects >= 30000 and 140 or 220)
+                local MaxRuntimeSourcePasses = HighLoadMode and 80 or (MaxGcObjects >= 30000 and 90 or 160)
                 local LastProgress = 0
                 local BatchStarted = os.clock()
                 local BatchCount = 0
@@ -53334,19 +53334,19 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 MaxScripts = math.min(math.floor(ParsedLimit), 50000)
                 HighLoadMode = MaxScripts >= 1500
                 MaxScriptObjects = MaxScripts == 0 and math.huge or MaxScripts
-                VisitLimit = MaxScripts == 0 and 400000 or math.clamp(MaxScripts * 80, 80000, 400000)
+                VisitLimit = MaxScripts == 0 and 1000000 or math.clamp(MaxScripts * 80, 80000, 1000000)
                 if HighLoadMode then
-                    VisitLimit = math.min(VisitLimit, 32000)
+                    VisitLimit = math.min(VisitLimit, 1000000)
                     DiscoveryBatchSize = 240
                     RemoteBatchSize = 240
-                    MaxRemoteScanObjects = 4000
-                    MaxGcInspectionObjects = 0
-                    MaxReadableSourceBytes = 24 * 1024 * 1024
-                    MaxSingleSourceBytes = 512 * 1024
-                    MaxDeepFunctionsPerScript = 16
-                    MaxTotalDeepFunctionChecks = 1400
-                    MaxDeepFunctionSourceBytes = 192 * 1024
-                    MaxCrossMatchChecks = 128
+                    MaxRemoteScanObjects = 16000
+                    MaxGcInspectionObjects = 18000
+                    MaxReadableSourceBytes = 128 * 1024 * 1024
+                    MaxSingleSourceBytes = 2 * 1024 * 1024
+                    MaxDeepFunctionsPerScript = 32
+                    MaxTotalDeepFunctionChecks = 4000
+                    MaxDeepFunctionSourceBytes = 512 * 1024
+                    MaxCrossMatchChecks = 800
                     YieldEvery = 4
                 else
                     DiscoveryBatchSize = 1200
@@ -53354,7 +53354,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     MaxRemoteScanObjects = 60000
                     MaxGcInspectionObjects = 60000
                     MaxReadableSourceBytes = 48 * 1024 * 1024
-                    MaxSingleSourceBytes = 512 * 1024
+                    MaxSingleSourceBytes = 2 * 1024 * 1024
                     MaxDeepFunctionsPerScript = 64
                     MaxTotalDeepFunctionChecks = 6000
                     MaxDeepFunctionSourceBytes = 512 * 1024
@@ -53538,17 +53538,17 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
 
                 if MaxScripts == 0 and #ActiveScripts >= 1500 then
                     HighLoadMode = true
-                    VisitLimit = math.min(VisitLimit, 32000)
+                    VisitLimit = math.min(VisitLimit, 1000000)
                     DiscoveryBatchSize = 240
                     RemoteBatchSize = 240
-                    MaxRemoteScanObjects = 4000
-                    MaxGcInspectionObjects = 0
-                    MaxReadableSourceBytes = 24 * 1024 * 1024
-                    MaxSingleSourceBytes = 512 * 1024
-                    MaxDeepFunctionsPerScript = 16
-                    MaxTotalDeepFunctionChecks = 1400
-                    MaxDeepFunctionSourceBytes = 192 * 1024
-                    MaxCrossMatchChecks = 128
+                    MaxRemoteScanObjects = 16000
+                    MaxGcInspectionObjects = 18000
+                    MaxReadableSourceBytes = 128 * 1024 * 1024
+                    MaxSingleSourceBytes = 2 * 1024 * 1024
+                    MaxDeepFunctionsPerScript = 32
+                    MaxTotalDeepFunctionChecks = 4000
+                    MaxDeepFunctionSourceBytes = 512 * 1024
+                    MaxCrossMatchChecks = 800
                     YieldEvery = 4
                 end
 
@@ -53781,7 +53781,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                                     SourceTokens = Main.__ValmDexReconHelpers.TokenizeBlocks(DecompiledSource)
                                     SourceFuncs = Main.__ValmDexReconHelpers.GetFunctionNames(SourceTokens)
                                 end
-                                if #SourceRecords < 1800 and ReadableSourceByteCount + #DecompiledSource <= MaxReadableSourceBytes then
+                                if #SourceRecords < 12000 and ReadableSourceByteCount + #DecompiledSource <= MaxReadableSourceBytes then
                                     SourceRecords[#SourceRecords + 1] = {
                                         Source = DecompiledSource,
                                         SourceName = SourceName,
@@ -53870,11 +53870,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
 
                         end
 
-                        if not StopRequested and ScanGcReferences and HighLoadMode then
-                            Main.__ValmDexReconHelpers.AddOutput("")
-                            Main.__ValmDexReconHelpers.AddOutput("GC AND UPVALUE SCAN SKIPPED")
-                            Main.__ValmDexReconHelpers.AddOutput("The scan limit selected high-load mode. Runtime GC enumeration is skipped to avoid a large memory spike in graphics-heavy games.")
-                        elseif not StopRequested and ScanGcReferences then
+                        if not StopRequested and ScanGcReferences then
                             Main.__ValmDexReconHelpers.AddOutput("")
                             Main.__ValmDexReconHelpers.AddOutput("CHECKING LOADED FUNCTIONS")
                             local GcSuccess, Inspected, StringsScanned = pcall(Main.__ValmDexReconHelpers.ScanGcRefs)
