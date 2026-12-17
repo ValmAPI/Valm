@@ -20749,6 +20749,108 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
         return nil
     end
 
+    local function GetMultipleAssignmentHint(Index, OriginalName)
+        local SearchStart = math.max(1, Index - 96)
+        local StatementStart = SearchStart
+        for Cursor = Index - 1, SearchStart, -1 do
+            local Current = t[Cursor]
+            if Current.type == "ws" and Current.value:find("\n", 1, true) then
+                StatementStart = Cursor + 1
+                break
+            elseif Current.value == ";" or Current.value == "then" or Current.value == "do" then
+                StatementStart = Cursor + 1
+                break
+            end
+        end
+
+        local EqualIndex
+        local Parentheses, Braces, Brackets = 0, 0, 0
+        for Cursor = Index, math.min(#t, Index + 96) do
+            local Current = t[Cursor]
+            if Current.type == "ws" and Current.value:find("\n", 1, true)
+                and Parentheses == 0 and Braces == 0 and Brackets == 0 then
+                local PreviousIndex, Previous = Prev(Cursor)
+                local NextIndex, Following = nx(t, Cursor)
+                local ContinueBefore = Previous and ({[","] = true, ["="] = true, ["."] = true, [":"] = true})[Previous.value]
+                local ContinueAfter = Following and ({[","] = true, ["="] = true, ["."] = true, [":"] = true})[Following.value]
+                if not ContinueBefore and not ContinueAfter then
+                    break
+                end
+            elseif Current.type ~= "ws" and Current.type ~= "comment" then
+                local Value = Current.value
+                if Value == "(" then
+                    Parentheses += 1
+                elseif Value == ")" then
+                    Parentheses = math.max(0, Parentheses - 1)
+                elseif Value == "{" then
+                    Braces += 1
+                elseif Value == "}" then
+                    Braces = math.max(0, Braces - 1)
+                elseif Value == "[" then
+                    Brackets += 1
+                elseif Value == "]" then
+                    Brackets = math.max(0, Brackets - 1)
+                elseif Value == "=" and Parentheses == 0 and Braces == 0 and Brackets == 0 then
+                    EqualIndex = Cursor
+                    break
+                elseif Value == ";" and Parentheses == 0 and Braces == 0 and Brackets == 0 then
+                    break
+                end
+            end
+        end
+
+        if not EqualIndex then
+            return nil
+        end
+
+        local Targets = {}
+        local ExpectName = true
+        for Cursor = StatementStart, EqualIndex - 1 do
+            local Current = t[Cursor]
+            if Current.type ~= "ws" and Current.type ~= "comment" then
+                if ExpectName and Current.type == "name" then
+                    Targets[#Targets + 1] = Current.value
+                    ExpectName = false
+                elseif Current.value == "," then
+                    ExpectName = true
+                elseif Current.value ~= "local" then
+                    if Current.value ~= ":" then
+                        ExpectName = false
+                    end
+                end
+            end
+        end
+
+        local TargetPosition
+        for Position, Name in ipairs(Targets) do
+            if Name == OriginalName then
+                TargetPosition = Position
+                break
+            end
+        end
+        if not TargetPosition or #Targets < 2 then
+            return nil
+        end
+
+        for Cursor = EqualIndex + 1, math.min(#t, EqualIndex + 180) do
+            local Current = t[Cursor]
+            if Current.type == "name" and Current.value == "GetBoundingBox" then
+                local OpenIndex, OpenToken = nx(t, Cursor)
+                if OpenToken and OpenToken.value == "(" then
+                    if TargetPosition == 1 then
+                        return "BoundingBoxCFrame"
+                    elseif TargetPosition == 2 then
+                        return "BoundingBoxSize"
+                    end
+                end
+            end
+            if Current.type == "ws" and Current.value:find("\n", 1, true) then
+                break
+            end
+        end
+        return nil
+    end
+
     local function ReadClass(Value)
         local Name = type(Value) == "table" and tostring(Value.value or "") or tostring(Value or "")
         Name = Name:gsub("[^%w_]", ""):gsub("^([a-z])", string.upper)
@@ -20882,6 +20984,9 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                 elseif Following and Following.value == "(" then
                     AddHint("Callback", 8)
                 end
+
+                local MultiAssignmentHint = GetMultipleAssignmentHint(Index, OriginalName)
+                AddHint(MultiAssignmentHint, 99)
 
                 local CallOwner, CallMethod, CallArgument = GetArgumentContext(Index)
                 if CallMethod == "new" and CallOwner == "Vector3" then
