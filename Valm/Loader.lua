@@ -22660,6 +22660,27 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
 
     local function BuildFallbackName(OriginalName, Candidate)
         if UseDecompilerStyle then
+            local SemanticCandidate = Candidate or GetUsageCandidate(OriginalName)
+            local GenericCandidates = {
+                Variable = true,
+                Callback = true,
+                Function = true,
+                Value = true,
+                Number = true,
+                Text = true,
+                Boolean = true,
+                Result = true,
+                Success = true,
+                Module = true
+            }
+            if type(SemanticCandidate) == "string"
+                and SemanticCandidate:match("^[%a_][%w_]*$")
+                and not KW[SemanticCandidate]
+                and not GenericCandidates[SemanticCandidate]
+                and not UsedNames[SemanticCandidate] then
+                UsedNames[SemanticCandidate] = true
+                return SemanticCandidate
+            end
             local BaseName
             if IsFunctionIdentifier(OriginalName) then
                 FunctionIndex += 1
