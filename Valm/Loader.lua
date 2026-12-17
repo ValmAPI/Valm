@@ -22401,7 +22401,7 @@ end
 
 local OriginalBeautifySource = BeautifySource
 
-local function ApplyValmGeneratedIdentifierFallback(Source)
+local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdentifiers)
     if type(Source) ~= "string" or Source == "" then
         return Source, 0, {}
     end
@@ -22412,7 +22412,8 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
     local ReplacementDetails = {}
     local ReplacementIndex = 0
     local ValueSettings = GetBeautifyValueSettings()
-    local UseDecompilerStyle = tostring(ValueSettings.UnknownRenamingStyle or "") == "v1 / f1 (Decompiler)"
+    local UseDecompilerStyle = PreserveUnknownIdentifiers ~= true
+        and tostring(ValueSettings.UnknownRenamingStyle or "") == "v1 / f1 (Decompiler)"
     local ValueIndex = 0
     local FunctionIndex = 0
 
@@ -22802,7 +22803,7 @@ BeautifySource = function(Source, ForceGeneratedIdentifiers, PreserveUnknownIden
     end
     if ForceGeneratedIdentifiers == true and CountGeneratedIdentifierTokens(Output) > 0 then
         local FallbackBase = ReorganizedDeclarations and Source or Output
-        local FallbackOutput, FallbackCount, FallbackDetails = ApplyValmGeneratedIdentifierFallback(FallbackBase)
+        local FallbackOutput, FallbackCount, FallbackDetails = ApplyValmGeneratedIdentifierFallback(FallbackBase, PreserveUnknownIdentifiers)
         if FallbackCount > 0 then
             Output = FallbackOutput
             RenameCount = FallbackCount
