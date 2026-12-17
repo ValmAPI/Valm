@@ -18365,7 +18365,7 @@ local function Infer(Tokens, StartIndex)
                     elseif LastProperty == "Heartbeat" or LastProperty == "RenderStepped" then
                         Result = "DeltaTime"
                     else
-                        Result = "Value"
+                        Result = nil
                     end
 
                 elseif Method == "IsA" then
@@ -18405,6 +18405,9 @@ local function Infer(Tokens, StartIndex)
     end
 
     if LastProperty then
+        if LastProperty == "Value" then
+            return nil
+        end
         return PropertyHints[LastProperty] or CleanName(LastProperty)
     end
 
@@ -20932,12 +20935,7 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                                 UDim2 = "Position",
                                 TweenInfo = "TweenInfo",
                                 RaycastResult = "RaycastResult",
-                                RBXScriptConnection = "Connection",
-                                string = "Text",
-                                number = "Number",
-                                boolean = "Boolean",
-                                table = "DataTable",
-                                ["function"] = "Callback"
+                                RBXScriptConnection = "Connection"
                             }
                             AddHint(TypeName and TypeHints[TypeName], 86)
                         end
@@ -21777,9 +21775,6 @@ end
 						TextBox = "TextBox",
 						RemoteEvent = "RemoteEvent",
 						RemoteFunction = "RemoteFunction",
-						string = "Text",
-						number = "Number",
-						boolean = "Boolean",
 						any = nil,
 						unknown = nil
 					}
