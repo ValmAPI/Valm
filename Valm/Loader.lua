@@ -22420,6 +22420,8 @@ local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdent
         return false
     end
 
+    local IsFunctionIdentifier
+
     local function BuildUnknownStyleName(OriginalName)
         local IsFunctionLike = IsFunctionIdentifier(OriginalName)
         if not UseUnknownStyle then return "Object" end
@@ -22667,7 +22669,7 @@ local function ApplyValmGeneratedIdentifierFallback(Source, PreserveUnknownIdent
         return nil
     end
 
-    local function IsFunctionIdentifier(OriginalName)
+    IsFunctionIdentifier = function(OriginalName)
         if GetGeneratedValueKind(OriginalName) == "CallbackValue" then
             return true
         end
