@@ -24935,10 +24935,10 @@ end
 				CloseTabIcon.ZIndex = CloseTabButton.ZIndex + 1
 				CloseTabIcon.Parent = CloseTabButton
 				CloseTabButton.MouseEnter:Connect(function()
-					CloseTabIcon.ImageColor3 = Color3.fromRGB(255, 255, 255)
+					CloseTabIcon.ImageColor3 = (Settings.Theme.Preset == "Light" or Settings.Theme.Preset == "Kitty") and Color3.new(0, 0, 0) or Color3.fromRGB(255, 255, 255)
 				end)
 				CloseTabButton.MouseLeave:Connect(function()
-					CloseTabIcon.ImageColor3 = Color3.fromRGB(235, 235, 235)
+					CloseTabIcon.ImageColor3 = (Settings.Theme.Preset == "Light" or Settings.Theme.Preset == "Kitty") and Color3.new(0, 0, 0) or Color3.fromRGB(235, 235, 235)
 				end)
 				local TabIcon = Instance.new("ImageLabel")
 				TabIcon.Name = "ScriptTypeIcon"
@@ -26521,7 +26521,10 @@ local function main()
 			Nord = "Muted arctic colors with calm blue-gray accents.",
 			Ocean = "Deep blue surfaces with teal accents.",
 			Light = "Bright neutral surfaces with dark readable text.",
-			Kitty = "Pastel pink surfaces with rose accents.",
+			Kitty = "Pastel pink surfaces with rose accents and black icons.",
+			Monochrome = "Neutral charcoal surfaces with black, white and gray controls.",
+			Paper = "Warm ivory surfaces with ink-dark text and soft stone accents.",
+			["Rose Gold"] = "Deep rose-brown surfaces with muted rose-gold highlights.",
 			Slate = "Cool slate panels with clean blue selection colors.",
 			Gruvbox = "Warm brown-gray surfaces with amber accents.",
 			["Solarized Dark"] = "Deep teal surfaces with classic Solarized colors.",
@@ -26541,7 +26544,7 @@ local function main()
 			Cyberpunk = "Near-black violet panels with neon cyan and pink accents.",
 			Obsidian = "Minimal graphite surfaces with monochrome steel highlights."
 		}
-		local InterfaceTheme = AddDropdown("Interface Theme", {"Default Dark", "Epimetheus", "Midnight", "AMOLED", "Dracula", "Nord", "Ocean", "Light", "Kitty", "Sakura", "Lavender", "Peach", "Matcha", "Aurora", "Cyberpunk", "Obsidian", "Slate", "Gruvbox", "Solarized Dark", "Tokyo Night", "Catppuccin Mocha", "Rosé Pine", "Emerald", "Crimson", "Crimson Night", "Blood Moon", "Ruby", "Custom"}, Settings.Theme.Preset or "Default Dark", false, 150)
+		local InterfaceTheme = AddDropdown("Interface Theme", {"Default Dark", "Epimetheus", "Midnight", "AMOLED", "Dracula", "Nord", "Ocean", "Light", "Kitty", "Monochrome", "Paper", "Rose Gold", "Sakura", "Lavender", "Peach", "Matcha", "Aurora", "Cyberpunk", "Obsidian", "Slate", "Gruvbox", "Solarized Dark", "Tokyo Night", "Catppuccin Mocha", "Rosé Pine", "Emerald", "Crimson", "Crimson Night", "Blood Moon", "Ruby", "Custom"}, Settings.Theme.Preset or "Default Dark", false, 150)
 		local ThemePreview = AddText(ThemeDesc[Settings.Theme.Preset or "Default Dark"] or "Custom accent color with the Default Dark interface style.")
 		InterfaceTheme.OnSelect:Connect(function()
 			local SelectedTheme = InterfaceTheme.Selected or "Default Dark"
@@ -27770,6 +27773,27 @@ local ThemePresets = (function()
 			ButtonHover = RGB(255, 163, 207), ButtonPress = RGB(237, 132, 184), Highlight = RGB(255, 215, 235),
 			Text = RGB(86, 42, 69), PlaceholderText = RGB(157, 101, 133), Important = RGB(190, 48, 91)
 		},
+		Monochrome = {
+			Main1 = RGB(47, 47, 49), Main2 = RGB(31, 31, 33), Outline1 = RGB(15, 15, 17),
+			Outline2 = RGB(72, 72, 76), Outline3 = RGB(38, 38, 41), TextBox = RGB(38, 38, 40),
+			Menu = RGB(25, 25, 27), ListSelection = RGB(105, 105, 110), Button = RGB(58, 58, 62),
+			ButtonHover = RGB(76, 76, 82), ButtonPress = RGB(43, 43, 46), Highlight = RGB(90, 90, 96),
+			Text = RGB(242, 242, 244), PlaceholderText = RGB(145, 145, 151), Important = RGB(235, 95, 105)
+		},
+		Paper = {
+			Main1 = RGB(229, 225, 216), Main2 = RGB(246, 243, 235), Outline1 = RGB(195, 190, 180),
+			Outline2 = RGB(180, 175, 165), Outline3 = RGB(213, 208, 198), TextBox = RGB(255, 253, 247),
+			Menu = RGB(249, 246, 239), ListSelection = RGB(178, 190, 204), Button = RGB(230, 225, 215),
+			ButtonHover = RGB(216, 208, 196), ButtonPress = RGB(202, 194, 182), Highlight = RGB(221, 216, 207),
+			Text = RGB(32, 32, 34), PlaceholderText = RGB(112, 111, 106), Important = RGB(185, 52, 58)
+		},
+		["Rose Gold"] = {
+			Main1 = RGB(81, 63, 65), Main2 = RGB(58, 44, 48), Outline1 = RGB(35, 25, 29),
+			Outline2 = RGB(119, 91, 96), Outline3 = RGB(68, 49, 54), TextBox = RGB(51, 39, 43),
+			Menu = RGB(48, 35, 40), ListSelection = RGB(190, 128, 139), Button = RGB(95, 67, 73),
+			ButtonHover = RGB(119, 82, 90), ButtonPress = RGB(72, 51, 56), Highlight = RGB(139, 91, 102),
+			Text = RGB(250, 236, 235), PlaceholderText = RGB(181, 145, 148), Important = RGB(255, 116, 128)
+		},
 		Slate = {
 			Main1 = RGB(44, 50, 64), Main2 = RGB(35, 40, 52), Outline1 = RGB(24, 28, 38),
 			Outline2 = RGB(65, 75, 94), Outline3 = RGB(29, 34, 46), TextBox = RGB(31, 37, 49),
@@ -27909,6 +27933,9 @@ local ThemeStyles = {
 	Ocean = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.01, HeadingScale = 1.07, ScrollBarThickness = 7},
 	Light = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.01, HeadingScale = 1.06, ScrollBarThickness = 6},
 	Kitty = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.04, HeadingScale = 1.10, ScrollBarThickness = 8},
+	Monochrome = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
+	Paper = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.01, HeadingScale = 1.05, ScrollBarThickness = 6},
+	["Rose Gold"] = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.01, HeadingScale = 1.06, ScrollBarThickness = 6},
 	Slate = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.00, HeadingScale = 1.05, ScrollBarThickness = 5},
 	Gruvbox = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 6},
 	["Solarized Dark"] = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
@@ -32270,14 +32297,19 @@ ____   ____      .__
 				end
 
 				if Object:IsA("ImageLabel") or Object:IsA("ImageButton") then
-					local IconRole = ThemeTextRoles[Object] or MatchRole(Object.ImageColor3, Main.PreviousInterfaceThemePalette) or MatchRole(Object.ImageColor3, Theme) or MatchTextRole(Object.ImageColor3, Main.PreviousInterfaceThemePalette)
-					if not IconRole then
-						local NeutralIcon = IsNeutral(Object.ImageColor3)
-						if NeutralIcon then IconRole = "Text" end
-					end
-					if IconRole and Theme[IconRole] then
+					if Theme.Preset == "Light" or Theme.Preset == "Kitty" then
+						ThemeTextRoles[Object] = "Text"
+						Object.ImageColor3 = Color3.new(0, 0, 0)
+					else
+						local IconRole = ThemeTextRoles[Object] or MatchRole(Object.ImageColor3, Main.PreviousInterfaceThemePalette) or MatchRole(Object.ImageColor3, Theme) or MatchTextRole(Object.ImageColor3, Main.PreviousInterfaceThemePalette)
+						if not IconRole then
+							local NeutralIcon = IsNeutral(Object.ImageColor3)
+							if NeutralIcon then IconRole = "Text" end
+						end
+						if IconRole and Theme[IconRole] then
 						ThemeTextRoles[Object] = IconRole
 						Object.ImageColor3 = Theme[IconRole]
+					end
 					end
 				end
 				if Object.BorderSizePixel > 0 then
@@ -36681,7 +36713,10 @@ ____   ____      .__
 			["rosé pine"] = "Rosé Pine",
 			emerald = "Emerald",
 			crimson = "Crimson",
-			kitty = "Kitty"
+			kitty = "Kitty",
+			monochrome = "Monochrome",
+			paper = "Paper",
+			["rose gold"] = "Rose Gold"
 		}
 		local WindowTargets = {
 			{Key = "Explorer", App = "Explorer", Registry = {"Explorer"}, Aliases = {"explorer", "instance tree", "object tree"}},
