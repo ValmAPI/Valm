@@ -45525,10 +45525,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                             end)
                         end
                         AddRoot(ServiceObject, ServiceName)
-                        if not ServiceObject then
-                            pcall(function()
-                            end)
-                        end
+
                     end
                 end
 
@@ -45659,12 +45656,10 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     local RootLabel = QueueRootLabels[QueueIndex] or "game"
                     if not ScannedRootLabels[RootLabel] then
                         ScannedRootLabels[RootLabel] = true
-                        pcall(function()
-                            local ConsoleApp = Main.Apps and Main.Apps.Console
-                            if ConsoleApp and type(ConsoleApp.Write) == "function" then
-                                pcall(ConsoleApp.Write, "[Valm] Scanning " .. tostring(RootLabel) .. "..")
-                            end
-                        end)
+                        local ConsoleApp = Main.Apps and Main.Apps.Console
+                        if ConsoleApp and type(ConsoleApp.Write) == "function" then
+                            pcall(ConsoleApp.Write, "[Valm] Scanning " .. tostring(RootLabel) .. "..")
+                        end
                     end
                     QueueIndex = QueueIndex + 1
                     Traversed = Traversed + 1
