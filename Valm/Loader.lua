@@ -26664,81 +26664,44 @@ local function main()
 			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
 		end)
 
-		local ValueNamingModes = {"Custom Prefixes", "Legacy Renaming"}
-		local SavedValueNamingMode = tostring(Settings.BeautifyLocal.ValueNamingMode or "Custom Prefixes")
-		if not table.find(ValueNamingModes, SavedValueNamingMode) then
-			SavedValueNamingMode = "Custom Prefixes"
-			Settings.BeautifyLocal.ValueNamingMode = SavedValueNamingMode
-		end
-		local ValueNamingModeMenu = AddDropdown("Value Naming Mode", ValueNamingModes, SavedValueNamingMode, false, 170)
-		ValueNamingModeMenu.OnSelect:Connect(function()
-			local SelectedMode = tostring(ValueNamingModeMenu.Selected or "Custom Prefixes")
-			if not table.find(ValueNamingModes, SelectedMode) then SelectedMode = "Custom Prefixes" end
-			Settings.BeautifyLocal.ValueNamingMode = SelectedMode
-			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
-		end)
+        Settings.BeautifyLocal.ValueNamingMode = nil
+        Settings.BeautifyLocal.LocalValuePrefix = nil
+        Settings.BeautifyLocal.CallbackValuePrefix = nil
+        Settings.BeautifyLocal.RecoveredValuePrefix = nil
+        Settings.BeautifyLocal.ValueNumberFormat = nil
 
-		local function AddValuePrefixBox(Label, SettingKey, DefaultPrefix)
-			local SavedPrefix = tostring(Settings.BeautifyLocal[SettingKey] or DefaultPrefix)
-			local PrefixBox = AddTextbox(Label, SavedPrefix, 90)
-			PrefixBox.FocusLost:Connect(function()
-				local CleanPrefix = tostring(PrefixBox.Text or ""):gsub("%s+", ""):gsub("[^%w_]", "")
-				if #CleanPrefix > 16 then CleanPrefix = CleanPrefix:sub(1, 16) end
-				if not CleanPrefix:match("^[%a_][%w_]*$") then CleanPrefix = DefaultPrefix end
-				Settings.BeautifyLocal[SettingKey] = CleanPrefix
-				PrefixBox.Text = CleanPrefix
-				if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
-			end)
-		end
-
-		AddValuePrefixBox("Local Value Prefix", "LocalValuePrefix", "LV")
-		AddValuePrefixBox("Callback Value Prefix", "CallbackValuePrefix", "CV")
-		AddValuePrefixBox("Recovered Value Prefix", "RecoveredValuePrefix", "RV")
-
-		local ValueNumberFormats = {"Prefix1", "Prefix_1", "Prefix01", "Prefix_01", "Prefix001", "Prefix_001"}
-		local SavedValueNumberFormat = tostring(Settings.BeautifyLocal.ValueNumberFormat or "Prefix1")
-		if not table.find(ValueNumberFormats, SavedValueNumberFormat) then
-			SavedValueNumberFormat = "Prefix1"
-			Settings.BeautifyLocal.ValueNumberFormat = SavedValueNumberFormat
-		end
-		local ValueNumberFormatMenu = AddDropdown("Value Number Format", ValueNumberFormats, SavedValueNumberFormat, false, 165)
-		ValueNumberFormatMenu.OnSelect:Connect(function()
-			local SelectedFormat = tostring(ValueNumberFormatMenu.Selected or "Prefix1")
-			if not table.find(ValueNumberFormats, SelectedFormat) then SelectedFormat = "Prefix1" end
-			Settings.BeautifyLocal.ValueNumberFormat = SelectedFormat
-			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
-		end)
-		AddText("Prefix examples: LocalValue, Local, LV, Temp, V; CallbackValue, Callback, CV, CB, Fn; RecoveredValue, Recovered, RV, Unknown, U.")
-		AddText("Use Custom Prefixes to apply the three category prefixes. Change the number format for LV1, LV_1, LV01, LV_01, LV001 or LV_001 styles.")
-
-		local RenameStyles = {
-			"L_NumberValues",
-			"LocalNumberValues",
-			"v1 / f1 (Decompiler)",
-			"NumberValues",
-			"local_number_values",
-			"numberValues",
-			"Value1",
-			"Unknown_1",
-			"Temp1",
-			"r1 (Register)"
-		}
-		local SavedUnknownStyle = tostring(Settings.BeautifyLocal.UnknownRenamingStyle or "L_NumberValues")
-		if SavedUnknownStyle == "L_1" then SavedUnknownStyle = "L_NumberValues" end
-		if SavedUnknownStyle == "Local_1" then SavedUnknownStyle = "LocalNumberValues" end
-		if not table.find(RenameStyles, SavedUnknownStyle) then
-			SavedUnknownStyle = "L_NumberValues"
-			Settings.BeautifyLocal.UnknownRenamingStyle = SavedUnknownStyle
-		end
-		local UnknownMenu = AddDropdown("Unknown Renaming", RenameStyles, SavedUnknownStyle, false, 175)
-		UnknownMenu.OnSelect:Connect(function()
-			local SelectedStyle = tostring(UnknownMenu.Selected or "L_NumberValues")
-			if not table.find(RenameStyles, SelectedStyle) then SelectedStyle = "L_NumberValues" end
-			Settings.BeautifyLocal.UnknownRenamingStyle = SelectedStyle
-			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
-		end)
-		AddText("Semantic names inferred from service calls, require module paths, identifier-like strings, properties and usage take priority. v1 / f1 (Decompiler) is always honored for unknown values and functions; other Unknown Renaming styles use Legacy Renaming mode.")
-		AddText("CallbackValue1-style names map to the Callback prefix; recovered placeholders map to Recovered; other generated locals map to Local. Prefixes and numeric formatting are customizable.")
+        local RenameStyles = {
+            "v1 / f1 (Decompiler)",
+            "t1 / ft1 (Temporary)",
+            "u1 / uf1 (Unknown)",
+            "L_NumberValues",
+            "LocalNumberValues",
+            "NumberValues",
+            "local_number_values",
+            "numberValues",
+            "Value1",
+            "Unknown_1",
+            "Temp1",
+            "r1 (Register)"
+        }
+        local SavedUnknownStyle = tostring(Settings.BeautifyLocal.UnknownRenamingStyle or "v1 / f1 (Decompiler)")
+        if SavedUnknownStyle == "L_1" then SavedUnknownStyle = "L_NumberValues" end
+        if SavedUnknownStyle == "Local_1" then SavedUnknownStyle = "LocalNumberValues" end
+        if not table.find(RenameStyles, SavedUnknownStyle) then
+            SavedUnknownStyle = "v1 / f1 (Decompiler)"
+            Settings.BeautifyLocal.UnknownRenamingStyle = SavedUnknownStyle
+        end
+        local UnknownMenu = AddDropdown("Unknown Renaming", RenameStyles, SavedUnknownStyle, false, 190)
+        UnknownMenu.OnSelect:Connect(function()
+            local SelectedStyle = tostring(UnknownMenu.Selected or "v1 / f1 (Decompiler)")
+            if not table.find(RenameStyles, SelectedStyle) then
+                SelectedStyle = "v1 / f1 (Decompiler)"
+            end
+            Settings.BeautifyLocal.UnknownRenamingStyle = SelectedStyle
+            if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
+        end)
+        AddText("Semantic names inferred from service calls, module paths, properties and usage take priority.")
+        AddText("Unknown fallback formats: v1/f1, t1/ft1, u1/uf1, L_1, Local_1, Value1 and register names.")
 
 		AddSeperator("Dex Helper")
 		Settings.DexHelper = type(Settings.DexHelper) == "table" and Settings.DexHelper or {}
@@ -27689,12 +27652,7 @@ DefaultSettings = (function()
 		BeautifyLocal = {
 			_Recurse = true,
 			VariableNameStyle = "Pascal Case",
-			UnknownRenamingStyle = "L_NumberValues",
-			ValueNamingMode = "Custom Prefixes",
-			LocalValuePrefix = "LV",
-			CallbackValuePrefix = "CV",
-			RecoveredValuePrefix = "RV",
-			ValueNumberFormat = "Prefix1"
+			UnknownRenamingStyle = "v1 / f1 (Decompiler)"
 		},
 		DexHelper = {
 			_Recurse = true,
