@@ -22420,6 +22420,7 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         local HasDescendantCheck = false
         local HasBooleanGuard = false
         local HasWinnerSignal = false
+        local HasVectorConstructor = false
 
         for Index, Token in ipairs(Tokens) do
             if Token.type == "name" and Token.value == OriginalName then
@@ -22451,6 +22452,33 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
                             end
                         elseif Member.value == "IsDescendantOf" then
                             HasDescendantCheck = true
+                        elseif Member.value == "new" then
+                            local OpenIndex, OpenToken = NextSignificant(MemberIndex)
+                            if OpenToken and OpenToken.value == "(" then
+                                local ArgumentCount = 0
+                                local HasArgument = false
+                                local Depth = 0
+                                for Probe = OpenIndex + 1, #Tokens do
+                                    local ProbeToken = Tokens[Probe]
+                                    if ProbeToken.type ~= "ws" and ProbeToken.type ~= "comment" then
+                                        if ProbeToken.value == ")" and Depth == 0 then
+                                            break
+                                        elseif ProbeToken.value == "(" or ProbeToken.value == "{" or ProbeToken.value == "[" then
+                                            Depth += 1
+                                            HasArgument = true
+                                        elseif ProbeToken.value == ")" or ProbeToken.value == "}" or ProbeToken.value == "]" then
+                                            Depth = math.max(0, Depth - 1)
+                                        elseif ProbeToken.value == "," and Depth == 0 then
+                                            ArgumentCount += 1
+                                        elseif Depth == 0 then
+                                            HasArgument = true
+                                        end
+                                    end
+                                end
+                                if HasArgument then
+                                    HasVectorConstructor = ArgumentCount == 2
+                                end
+                            end
                         elseif Member.value == "Character" or Member.value == "TeamColor"
                             or Member.value == "DisplayName" or Member.value == "UserId" then
                             return "Player"
@@ -22463,6 +22491,8 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
                     if Compared and (Compared.value == "true" or Compared.value == "false") then
                         HasBooleanGuard = true
                     end
+                elseif Previous and Previous.value == "if" then
+                    HasBooleanGuard = true
                 end
 
                 if Previous and Previous.value == "(" then
@@ -22471,6 +22501,17 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
                     if CallToken and CallToken.value == "Fire" and Separator and Separator.value == ":" then
                         HasWinnerSignal = true
                     end
+                end
+            end
+        end
+
+        for Index, Token in ipairs(Tokens) do
+            if Token.type == "name" and Token.value == "Winner" then
+                local SeparatorIndex, Separator = NextSignificant(Index)
+                local MethodIndex, Method = NextSignificant(SeparatorIndex)
+                if Separator and Separator.value == ":" and Method and Method.value == "Fire" then
+                    HasWinnerSignal = true
+                    break
                 end
             end
         end
@@ -22492,6 +22533,9 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         end
         if HasBooleanGuard and HasWinnerSignal then
             return "WinnerAnnounced"
+        end
+        if HasVectorConstructor then
+            return "Vector3"
         end
 
         for Index, Token in ipairs(Tokens) do
