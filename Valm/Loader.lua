@@ -2277,7 +2277,8 @@ local function main()
 
 		local focussedOutput
 
-		LogService.MessageOut:Connect(function(msg, msgtype)
+		local function AppendConsoleOutput(msg, msgtype)
+			local Message = tostring(msg or "")
 			local formattedText = ""
 			local unformattedText = ""
 			local newOutputText = Console.OutputTemplate:Clone()
@@ -2290,18 +2291,18 @@ local function main()
 				end
 			end
 
-			unformattedText = os.date("%H:%M:%S")..'   '..msg
+			unformattedText = os.date("%H:%M:%S")..'   '..Message
 			if msgtype == Enum.MessageType.MessageOutput then
-				formattedText = os.date("%H:%M:%S")..'   <font color="rgb(204, 204, 204)">'..msg..'</font>'
+				formattedText = os.date("%H:%M:%S")..'   <font color="rgb(204, 204, 204)">'..Message..'</font>'
 				newOutputText.Text = formattedText
 			elseif msgtype == Enum.MessageType.MessageWarning then
-				formattedText = os.date("%H:%M:%S")..'   <b><font color="rgb(255, 142, 60)">'..msg..'</font></b>'
+				formattedText = os.date("%H:%M:%S")..'   <b><font color="rgb(255, 142, 60)">'..Message..'</font></b>'
 				newOutputText.Text = formattedText
 			elseif msgtype == Enum.MessageType.MessageError then
-				formattedText = os.date("%H:%M:%S")..'   <b><font color="rgb(255, 68, 68)">'..msg..'</font></b>'
+				formattedText = os.date("%H:%M:%S")..'   <b><font color="rgb(255, 68, 68)">'..Message..'</font></b>'
 				newOutputText.Text = formattedText
 			elseif msgtype == Enum.MessageType.MessageInfo then
-				formattedText = os.date("%H:%M:%S")..'   <font color="rgb(128, 215, 255)">'..msg..'</font>'
+				formattedText = os.date("%H:%M:%S")..'   <font color="rgb(128, 215, 255)">'..Message..'</font>'
 				newOutputText.Text = formattedText
 			end
 
@@ -2327,7 +2328,13 @@ local function main()
 			if AutoScroll then
 				Console.Output.CanvasPosition = Vector2.new(0, 9e9)
 			end
-		end)
+		end
+
+		Console.Write = function(Message)
+			AppendConsoleOutput(tostring(Message or ""), Enum.MessageType.MessageOutput)
+		end
+
+		LogService.MessageOut:Connect(AppendConsoleOutput)
 
 		Console.Output.MouseLeave:Connect(function()
 			if focussedOutput then
@@ -9537,7 +9544,9 @@ local function main()
 			local CurrentTheme = Settings.Theme or {}
 			local CurrentStyle = type(CurrentTheme.Style) == "table" and CurrentTheme.Style or {}
 			guiMain.BackgroundColor3 = CurrentTheme.Outline1 or Color3.fromRGB(33, 33, 33)
-			guiMain.BackgroundTransparency = 0
+			local WindowFrameTransparency = CurrentStyle.WindowFrameTransparency
+			if WindowFrameTransparency == nil then WindowFrameTransparency = 0 end
+			guiMain.BackgroundTransparency = WindowFrameTransparency
 			guiMain.BorderSizePixel = 0
 			guiMain.Content.BackgroundColor3 = CurrentTheme.Main2 or Color3.fromRGB(45, 45, 45)
 			guiMain.Content.BorderSizePixel = 0
@@ -10544,7 +10553,9 @@ local function main()
 				pcall(function()
 					if Elements.Main then
 						Elements.Main.BackgroundColor3 = Palette.Outline1 or theme.RailColor
-						Elements.Main.BackgroundTransparency = 0
+						local WindowFrameTransparency = Style.WindowFrameTransparency
+						if WindowFrameTransparency == nil then WindowFrameTransparency = 0 end
+						Elements.Main.BackgroundTransparency = WindowFrameTransparency
 					end
 					if Elements.Content then
 						Elements.Content.BackgroundColor3 = Palette.Main2 or theme.RailColor
@@ -27058,7 +27069,7 @@ end)()
 
 local ThemeStyles = {
 	["Default Dark"] = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5},
-	Epimetheus = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5, WindowTransparency = 0.35},
+	Epimetheus = {FontName = "Gotham", HeadingFontName = "GothamMedium", TextScale = 1.00, HeadingScale = 1.04, ScrollBarThickness = 5, WindowTransparency = 0.55, WindowFrameTransparency = 1},
 	Midnight = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.01, HeadingScale = 1.07, ScrollBarThickness = 6},
 	AMOLED = {FontName = "Code", HeadingFontName = "GothamBold", TextScale = 0.98, HeadingScale = 1.03, ScrollBarThickness = 4},
 	Dracula = {FontName = "Gotham", HeadingFontName = "GothamBold", TextScale = 1.02, HeadingScale = 1.08, ScrollBarThickness = 7},
@@ -39139,7 +39150,7 @@ For Roblox and Luau questions, provide complete, practical answers with accurate
 	Main.SetMainGuiOpen = function(val)
 		Main.MainGuiOpen = val
 
-		Main.MainGui.OpenButton.Text = val and "Close" or "Dex++"
+		Main.MainGui.OpenButton.Text = val and "Close" or "Valm"
 		if val then Main.MainGui.OpenButton.MainFrame.Visible = true end
 		Main.MainGui.OpenButton.MainFrame:TweenSize(val and UDim2.new(0,224,0,200) or UDim2.new(0,0,0,0),Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.2,true)
 		--Main.MainGui.OpenButton.BackgroundTransparency = val and 0 or (Lib.CheckMouseInGui(Main.MainGui.OpenButton) and 0 or 0.2)
@@ -42665,7 +42676,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
 		Main.UIReady = false
 		local gui = create({
 			{1,"ScreenGui",{IgnoreGuiInset=true,Name="MainMenu",}},
-			{2,"TextButton",{AnchorPoint=Vector2.new(0.5,0),AutoButtonColor=false,BackgroundColor3=Color3.new(0.17647059261799,0.17647059261799,0.17647059261799),BorderSizePixel=0,Font=4,Name="OpenButton",Parent={1},Position=UDim2.new(0.5,0,0,2),Size=UDim2.new(0,55,0,32),Text="Dex++",TextColor3=Color3.new(1,1,1),TextSize=16,TextTransparency=0.20000000298023,}},
+			{2,"TextButton",{AnchorPoint=Vector2.new(0.5,0),AutoButtonColor=false,BackgroundColor3=Color3.new(0.17647059261799,0.17647059261799,0.17647059261799),BorderSizePixel=0,Font=4,Name="OpenButton",Parent={1},Position=UDim2.new(0.5,0,0,2),Size=UDim2.new(0,55,0,32),Text="Valm",TextColor3=Color3.new(1,1,1),TextSize=16,TextTransparency=0.20000000298023,}},
 			{4,"Frame",{AnchorPoint=Vector2.new(0.5,0),BackgroundColor3=Color3.new(0.17647059261799,0.17647059261799,0.17647059261799),ClipsDescendants=true,Name="MainFrame",Parent={2},Position=UDim2.new(0.5,0,1,-4),Size=UDim2.new(0,224,0,200),}},
 			{6,"Frame",{BackgroundColor3=Color3.new(0.20392157137394,0.20392157137394,0.20392157137394),Name="BottomFrame",Parent={4},Position=UDim2.new(0,0,1,-24),Size=UDim2.new(1,0,0,24),}},
 			{8,"Frame",{BackgroundColor3=Color3.new(0.20392157137394,0.20392157137394,0.20392157137394),BorderSizePixel=0,Name="CoverFrame",Parent={6},Size=UDim2.new(1,0,0,4),}},
@@ -44291,7 +44302,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
             local CreditsLabel = Instance.new("TextLabel")
             CreditsLabel.Name = "Credits"
             CreditsLabel.BackgroundTransparency = 1
-            CreditsLabel.Position = UDim2.fromOffset(12, 246)
+            CreditsLabel.Position = UDim2.fromOffset(12, 190)
             CreditsLabel.Size = UDim2.new(1, -24, 0, 34)
             CreditsLabel.Font = Enum.Font.Gotham
             CreditsLabel.Text = "Script Reconstructer was made by our team, Mistic.\nWe Are The Fedoras."
@@ -45516,7 +45527,6 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         AddRoot(ServiceObject, ServiceName)
                         if not ServiceObject then
                             pcall(function()
-                                print("[Valm] Service unavailable: " .. ServiceName .. " (not exposed to this client)")
                             end)
                         end
                     end
@@ -45650,7 +45660,10 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                     if not ScannedRootLabels[RootLabel] then
                         ScannedRootLabels[RootLabel] = true
                         pcall(function()
-                            print("[Valm] Scanning " .. tostring(RootLabel) .. "..")
+                            local ConsoleApp = Main.Apps and Main.Apps.Console
+                            if ConsoleApp and type(ConsoleApp.Write) == "function" then
+                                pcall(ConsoleApp.Write, "[Valm] Scanning " .. tostring(RootLabel) .. "..")
+                            end
                         end)
                     end
                     QueueIndex = QueueIndex + 1
@@ -53215,7 +53228,7 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 EstimateLabel.Visible = true
                 StatusLabel.ZIndex = 4
                 EstimateLabel.ZIndex = 4
-                OutputArea.Visible = true
+                OutputArea.Visible = false
                 CreditsLabel.Visible = true
                 if not ScannerExpanded then
                     ScannerExpanded = true
@@ -54799,7 +54812,6 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 OutputLines = {}
                 AddOutput("Scanning for :Kick and :Ban references.")
                 RefreshOutput()
-                print("[Scan KB] Scanning up to " .. tostring(ScanLimit) .. " scripts...")
 
                 task.spawn(function()
                     local Hits = {}
@@ -54926,8 +54938,6 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                         StatusLabel.Text = "Scan failed"
                     end
 
-                    print("[Scan KB] Unreadable: " .. tostring(Unreadable))
-                    print("[Scan KB] Done. Attempted=" .. tostring(Attempted) .. " Hits=" .. tostring(#Hits))
                     ScanButton.Active = true
                     ScanButton.AutoButtonColor = true
                     ScanButton.Text = "Scan Again"
