@@ -20312,11 +20312,13 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 		end
 		return table.concat(Words):lower()
 	end
-	local UnknownStyleName = tostring(BeautifySettings.UnknownRenamingStyle or "L_NumberValues")
+	local UnknownStyleName = tostring(BeautifySettings.UnknownRenamingStyle or "v1 / f1 (Decompiler)")
 	local ValidRenameStyles = {
 		["L_NumberValues"] = true,
 		["LocalNumberValues"] = true,
 		["v1 / f1 (Decompiler)"] = true,
+		["t1 / ft1 (Temporary)"] = true,
+		["u1 / uf1 (Unknown)"] = true,
 		["NumberValues"] = true,
 		["local_number_values"] = true,
 		["numberValues"] = true,
@@ -20328,10 +20330,14 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 		["r1 (Register)"] = true
 	}
 	if not ValidRenameStyles[UnknownStyleName] then
-		UnknownStyleName = "L_NumberValues"
+		UnknownStyleName = "v1 / f1 (Decompiler)"
 	end
 	local ValueIndex = 0
 	local FuncIndex = 0
+	local TemporaryValueIndex = 0
+	local TemporaryFunctionIndex = 0
+	local UnknownValueIndex = 0
+	local UnknownFunctionIndex = 0
 	local function ToSnakeName(Value)
 		local Words = SplitWords(Value)
 		for Index, Word in ipairs(Words) do Words[Index] = Word:lower() end
@@ -20342,113 +20348,120 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 		return Styled:sub(1, 1):lower() .. Styled:sub(2)
 	end
 	local function BuildUnknownName(SemanticName, NameIndex, OriginalName, PreserveUnknownIdentifiers)
-		local CleanSemantic = tostring(SemanticName or "")
-		CleanSemantic = CleanSemantic:gsub("[^%w_]", ""):gsub("^_+", "")
-		CleanSemantic = CleanSemantic:gsub("^([a-z])", string.upper)
+        local CleanSemantic = tostring(SemanticName or "")
+        CleanSemantic = CleanSemantic:gsub("[^%w_]", ""):gsub("^_+", "")
+        CleanSemantic = CleanSemantic:gsub("^([a-z])", string.upper)
 
-		local function IsFunctionIdentifier(Name)
-			if GetGeneratedValueKind(Name) == "CallbackValue" then
-				return true
-			end
-			local function PreviousSignificant(Index)
-				Index -= 1
-				while Index >= 1 and (t[Index].type == "ws" or t[Index].type == "comment") do
-					Index -= 1
-				end
-				return Index, t[Index]
-			end
-			local function NextSignificant(Index)
-				Index += 1
-				while Index <= #t and (t[Index].type == "ws" or t[Index].type == "comment") do
-					Index += 1
-				end
-				return Index, t[Index]
-			end
-			for TokenIndex, Token in ipairs(t) do
-				if Token.type == "name" and Token.value == Name then
-					local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
-					local NextIndex, Following = NextSignificant(TokenIndex)
-					if Previous and Previous.value == "function" then
-						return true
-					end
-					if Following and Following.value == "=" then
-						local ValueIndex, ValueToken = NextSignificant(NextIndex)
-						if ValueToken and ValueToken.type == "kw" and ValueToken.value == "function" then
-							return true
-						end
-					end
-					if Previous and Previous.value == "(" then
-						local CallIndex, CallToken = PreviousSignificant(PreviousIndex)
-						if CallToken and (CallToken.value == "Connect" or CallToken.value == "Once"
-							or CallToken.value == "spawn" or CallToken.value == "defer" or CallToken.value == "delay") then
-							return true
-						end
-					end
-				end
-			end
-			return false
-		end
+        local function IsFunctionIdentifier(Name)
+            if GetGeneratedValueKind(Name) == "CallbackValue" then
+                return true
+            end
+            local function PreviousSignificant(Index)
+                Index -= 1
+                while Index >= 1 and (t[Index].type == "ws" or t[Index].type == "comment") do
+                    Index -= 1
+                end
+                return Index, t[Index]
+            end
+            local function NextSignificant(Index)
+                Index += 1
+                while Index <= #t and (t[Index].type == "ws" or t[Index].type == "comment") do
+                    Index += 1
+                end
+                return Index, t[Index]
+            end
+            for TokenIndex, Token in ipairs(t) do
+                if Token.type == "name" and Token.value == Name then
+                    local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
+                    local NextIndex, Following = NextSignificant(TokenIndex)
+                    if Previous and Previous.value == "function" then
+                        return true
+                    end
+                    if Following and Following.value == "=" then
+                        local ValueIndex, ValueToken = NextSignificant(NextIndex)
+                        if ValueToken and ValueToken.type == "kw" and ValueToken.value == "function" then
+                            return true
+                        end
+                    end
+                    if Previous and Previous.value == "(" then
+                        local CallIndex, CallToken = PreviousSignificant(PreviousIndex)
+                        if CallToken and (CallToken.value == "Connect" or CallToken.value == "Once"
+                            or CallToken.value == "spawn" or CallToken.value == "defer" or CallToken.value == "delay") then
+                            return true
+                        end
+                    end
+                end
+            end
+            return false
+        end
 
-		local IsFunctionLike = CleanSemantic:find("Function", 1, true) ~= nil
-			or CleanSemantic == "Callback"
-			or IsFunctionIdentifier(OriginalName)
-		local ValueKind = IsFunctionLike and "CallbackValue" or GetGeneratedValueKind(OriginalName) or "LocalValue"
-		local GenericNames = {
-			Variable = true, Callback = true, Function = true, Value = true, Text = true, Number = true,
-			Boolean = true, Table = true, DataTable = true, Instance = true, Script = true, Local = true,
-			Result = true, Success = true, Argument = true, Param = true, ValueType = true, WaitResult = true
-		}
-		if CleanSemantic == "" or GenericNames[CleanSemantic] or CleanSemantic:match("^[Aa]rg%d+$") or CleanSemantic:match("^[Ll]ocal%d+$") or CleanSemantic:match("^%d") then
-			CleanSemantic = nil
-		end
-		local ServiceKey = GetServiceName(CleanSemantic)
-		if ServiceKey then
-			return ServiceKey
-		end
-		local StyledSemantic = CleanSemantic and ApplyVarStyle(CleanSemantic) or nil
-		local HasSemanticName = StyledSemantic ~= nil
-		if HasSemanticName then
-			return StyledSemantic
-		end
-		if PreserveUnknownIdentifiers == true then
-			return ApplyVarStyle("Object")
-		end
-		if UnknownStyleName == "v1 / f1 (Decompiler)" then
-			if IsFunctionLike then
-				FuncIndex += 1
-				return "f" .. tostring(FuncIndex)
-			end
-			ValueIndex += 1
-			return "v" .. tostring(ValueIndex)
-		end
-		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
-			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
-		end
-		if UnknownStyleName == "L_NumberValues" then
-			return "L_" .. tostring(NameIndex)
-		elseif UnknownStyleName == "LocalNumberValues" then
-			return "Local_" .. tostring(NameIndex)
-		elseif UnknownStyleName == "NumberValues" then
-			return StyledSemantic or ("Value" .. tostring(NameIndex))
-		elseif UnknownStyleName == "local_number_values" then
-			return CleanSemantic and ("local_" .. ToSnakeName(CleanSemantic)) or ("local_value_" .. tostring(NameIndex))
-		elseif UnknownStyleName == "numberValues" then
-			return CleanSemantic and ToCamelName(CleanSemantic) or ("value" .. tostring(NameIndex))
-		elseif UnknownStyleName == "Value1" then
-			return StyledSemantic and (StyledSemantic .. tostring(NameIndex)) or ("Value" .. tostring(NameIndex))
-		elseif UnknownStyleName == "Unknown_1" then
-			return "Unknown_" .. tostring(NameIndex)
-		elseif UnknownStyleName == "L_1" then
-			return ApplyVarStyle("L_" .. tostring(NameIndex))
-		elseif UnknownStyleName == "Local_1" then
-			return "Local_" .. tostring(NameIndex)
-		elseif UnknownStyleName == "Temp1" then
-			return "Temp" .. tostring(NameIndex)
-		elseif UnknownStyleName == "r1 (Register)" then
-			return "r" .. tostring(NameIndex)
-		end
-		return StyledSemantic or ApplyVarStyle("L_" .. tostring(NameIndex))
-	end
+        local IsFunctionLike = CleanSemantic:find("Function", 1, true) ~= nil
+            or CleanSemantic == "Callback"
+            or IsFunctionIdentifier(OriginalName)
+        local GenericNames = {
+            Variable = true, Callback = true, Function = true, Value = true, Text = true, Number = true,
+            Boolean = true, Table = true, DataTable = true, Instance = true, Script = true, Local = true,
+            Result = true, Success = true, Argument = true, Param = true, ValueType = true, WaitResult = true
+        }
+        if CleanSemantic == "" or GenericNames[CleanSemantic] or CleanSemantic:match("^[Aa]rg%d+$")
+            or CleanSemantic:match("^[Ll]ocal%d+$") or CleanSemantic:match("^%d") then
+            CleanSemantic = nil
+        end
+
+        local ServiceKey = GetServiceName(CleanSemantic)
+        if ServiceKey then
+            return ServiceKey
+        end
+        local StyledSemantic = CleanSemantic and ApplyVarStyle(CleanSemantic) or nil
+        if StyledSemantic then
+            return StyledSemantic
+        end
+        if PreserveUnknownIdentifiers == true then
+            return ApplyVarStyle("Object")
+        end
+
+        if UnknownStyleName == "v1 / f1 (Decompiler)" then
+            if IsFunctionLike then
+                FuncIndex += 1
+                return "f" .. tostring(FuncIndex)
+            end
+            ValueIndex += 1
+            return "v" .. tostring(ValueIndex)
+        elseif UnknownStyleName == "t1 / ft1 (Temporary)" then
+            if IsFunctionLike then
+                TemporaryFunctionIndex += 1
+                return "ft" .. tostring(TemporaryFunctionIndex)
+            end
+            TemporaryValueIndex += 1
+            return "t" .. tostring(TemporaryValueIndex)
+        elseif UnknownStyleName == "u1 / uf1 (Unknown)" then
+            if IsFunctionLike then
+                UnknownFunctionIndex += 1
+                return "uf" .. tostring(UnknownFunctionIndex)
+            end
+            UnknownValueIndex += 1
+            return "u" .. tostring(UnknownValueIndex)
+        elseif UnknownStyleName == "L_NumberValues" or UnknownStyleName == "L_1" then
+            return ApplyVarStyle("L_" .. tostring(NameIndex))
+        elseif UnknownStyleName == "LocalNumberValues" or UnknownStyleName == "Local_1" then
+            return "Local_" .. tostring(NameIndex)
+        elseif UnknownStyleName == "NumberValues" or UnknownStyleName == "Value1" then
+            return "Value" .. tostring(NameIndex)
+        elseif UnknownStyleName == "local_number_values" then
+            return "local_value_" .. tostring(NameIndex)
+        elseif UnknownStyleName == "numberValues" then
+            return "value" .. tostring(NameIndex)
+        elseif UnknownStyleName == "Unknown_1" then
+            return "Unknown_" .. tostring(NameIndex)
+        elseif UnknownStyleName == "Temp1" then
+            return "Temp" .. tostring(NameIndex)
+        elseif UnknownStyleName == "r1 (Register)" then
+            return "r" .. tostring(NameIndex)
+        end
+
+        ValueIndex += 1
+        return "v" .. tostring(ValueIndex)
+    end
 	local sc = { {} }
 	local UsedNameScopes = { {} }
 
