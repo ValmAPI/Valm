@@ -19436,7 +19436,8 @@ local function SplitGeneratedRegisterLifetimes(Source)
                                 NameIndex = TokenIndex,
                                 RightIndex = RightIndex,
                                 EndIndex = StatementEnd,
-                                SuggestedName = not IsGenericName(SuggestedName) and SuggestedName or nil
+                                SuggestedName = not IsGenericName(SuggestedName) and SuggestedName or nil,
+                                IsFunction = RightToken.type == "kw" and RightToken.value == "function"
                             }
                         end
                     end
@@ -19450,7 +19451,7 @@ local function SplitGeneratedRegisterLifetimes(Source)
             local Assignment = AssignmentList[AssignmentIndex]
             local NextAssignment = AssignmentList[AssignmentIndex + 1]
             local RangeStart = Assignment.EndIndex + 1
-            local RangeEnd = NextAssignment.EndIndex
+            local RangeEnd = NextAssignment.IsFunction and (NextAssignment.RightIndex - 1) or NextAssignment.EndIndex
             if Assignment.SuggestedName and RangeStart <= RangeEnd and not HasUnsafeScope(RangeStart, RangeEnd, OriginalName) then
                 local References = {}
                 for Cursor = RangeStart, RangeEnd do
