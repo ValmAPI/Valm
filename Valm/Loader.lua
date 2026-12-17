@@ -43440,7 +43440,17 @@ CanQuery CanTouch CanCollide Anchored Locked Massless CastShadow Material Color 
                 return false
             end
             local Attributes = type(Node.Attributes) == "table" and Node.Attributes or {}
-            local OriginalPath = tostring(Attributes.ValmOriginalPath or ("ServerScriptService." .. Name))
+            local ParentPath = ""
+            pcall(function()
+                ParentPath = tostring(Parent:GetAttribute("ValmOriginalPath") or Parent:GetAttribute("ValmOriginalService") or "")
+                if ParentPath == "" then
+                    local ParentName = tostring(Parent.Name or "")
+                    if ParentName == "ServerScriptService" or ParentName == "ServerStorage" then
+                        ParentPath = ParentName
+                    end
+                end
+            end)
+            local OriginalPath = tostring(Attributes.ValmOriginalPath or (ParentPath ~= "" and (ParentPath .. "." .. Name) or Name))
             local SourceText = type(Node.Source) == "string" and Node.Source or ""
             local LowerSource = string.lower((SourceText:gsub("^%s+", "")):sub(1, 1024))
             local FirstLine = LowerSource:match("^([^\n]*)") or LowerSource
