@@ -20409,7 +20409,53 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 		local CleanSemantic = tostring(SemanticName or "")
 		CleanSemantic = CleanSemantic:gsub("[^%w_]", ""):gsub("^_+", "")
 		CleanSemantic = CleanSemantic:gsub("^([a-z])", string.upper)
-		local IsFunctionLike = CleanSemantic:find("Function", 1, true) ~= nil or CleanSemantic == "Callback"
+
+		local function IsFunctionIdentifier(Name)
+			if GetGeneratedValueKind(Name) == "CallbackValue" then
+				return true
+			end
+			local function PreviousSignificant(Index)
+				Index -= 1
+				while Index >= 1 and (t[Index].type == "ws" or t[Index].type == "comment") do
+					Index -= 1
+				end
+				return Index, t[Index]
+			end
+			local function NextSignificant(Index)
+				Index += 1
+				while Index <= #t and (t[Index].type == "ws" or t[Index].type == "comment") do
+					Index += 1
+				end
+				return Index, t[Index]
+			end
+			for TokenIndex, Token in ipairs(t) do
+				if Token.type == "name" and Token.value == Name then
+					local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
+					local NextIndex, Following = NextSignificant(TokenIndex)
+					if Previous and Previous.value == "function" then
+						return true
+					end
+					if Following and Following.value == "=" then
+						local ValueIndex, ValueToken = NextSignificant(NextIndex)
+						if ValueToken and ValueToken.type == "kw" and ValueToken.value == "function" then
+							return true
+						end
+					end
+					if Previous and Previous.value == "(" then
+						local CallIndex, CallToken = PreviousSignificant(PreviousIndex)
+						if CallToken and (CallToken.value == "Connect" or CallToken.value == "Once"
+							or CallToken.value == "spawn" or CallToken.value == "defer" or CallToken.value == "delay") then
+							return true
+						end
+					end
+				end
+			end
+			return false
+		end
+
+		local IsFunctionLike = CleanSemantic:find("Function", 1, true) ~= nil
+			or CleanSemantic == "Callback"
+			or IsFunctionIdentifier(OriginalName)
 		local ValueKind = IsFunctionLike and "CallbackValue" or GetGeneratedValueKind(OriginalName) or "LocalValue"
 		local GenericNames = {
 			Variable = true, Callback = true, Function = true, Value = true, Text = true, Number = true,
@@ -20431,9 +20477,6 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 		if PreserveUnknownIdentifiers == true then
 			return ApplyVarStyle("Object")
 		end
-		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
-			return ApplyVarStyle("Object")
-		end
 		if UnknownStyleName == "v1 / f1 (Decompiler)" then
 			if IsFunctionLike then
 				FuncIndex += 1
@@ -20441,6 +20484,9 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 			end
 			ValueIndex += 1
 			return "v" .. tostring(ValueIndex)
+		end
+		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
+			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
 		end
 		if UnknownStyleName == "L_NumberValues" then
 			return "L_" .. tostring(NameIndex)
@@ -22365,6 +22411,10 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
     local Replacements = {}
     local ReplacementDetails = {}
     local ReplacementIndex = 0
+    local ValueSettings = GetBeautifyValueSettings()
+    local UseDecompilerStyle = tostring(ValueSettings.UnknownRenamingStyle or "") == "v1 / f1 (Decompiler)"
+    local ValueIndex = 0
+    local FunctionIndex = 0
 
     local function PreviousSignificant(Index)
         Index -= 1
@@ -22383,7 +22433,7 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
     end
 
     for _, Token in ipairs(Tokens) do
-        if Token.type == "name" and not isAuto(Token.value) then
+        if Token.type == "name" and (not isAuto(Token.value) or (UseDecompilerStyle and Token.value:match("^[vf]%d+$"))) then
             UsedNames[Token.value] = true
         end
     end
@@ -22579,7 +22629,58 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         return nil
     end
 
+    local function IsFunctionIdentifier(OriginalName)
+        if GetGeneratedValueKind(OriginalName) == "CallbackValue" then
+            return true
+        end
+        for TokenIndex, Token in ipairs(Tokens) do
+            if Token.type == "name" and Token.value == OriginalName then
+                local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
+                local NextIndex, Following = NextSignificant(TokenIndex)
+                if Previous and Previous.value == "function" then
+                    return true
+                end
+                if Following and Following.value == "=" then
+                    local ValueIndex, ValueToken = NextSignificant(NextIndex)
+                    if ValueToken and ValueToken.type == "kw" and ValueToken.value == "function" then
+                        return true
+                    end
+                end
+                if Previous and Previous.value == "(" then
+                    local CallIndex, CallToken = PreviousSignificant(PreviousIndex)
+                    if CallToken and (CallToken.value == "Connect" or CallToken.value == "Once"
+                        or CallToken.value == "spawn" or CallToken.value == "defer" or CallToken.value == "delay") then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
     local function BuildFallbackName(OriginalName, Candidate)
+        if UseDecompilerStyle then
+            local BaseName
+            if IsFunctionIdentifier(OriginalName) then
+                FunctionIndex += 1
+                BaseName = "f" .. tostring(FunctionIndex)
+            else
+                ValueIndex += 1
+                BaseName = "v" .. tostring(ValueIndex)
+            end
+            while UsedNames[BaseName] do
+                if BaseName:sub(1, 1) == "f" then
+                    FunctionIndex += 1
+                    BaseName = "f" .. tostring(FunctionIndex)
+                else
+                    ValueIndex += 1
+                    BaseName = "v" .. tostring(ValueIndex)
+                end
+            end
+            UsedNames[BaseName] = true
+            return BaseName
+        end
+
         local BaseName = Candidate or GetUsageCandidate(OriginalName)
         local GenericCandidates = {
             Variable = true,
@@ -22596,29 +22697,25 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         local CandidateIsUsable = type(BaseName) == "string"
             and BaseName:match("^[%a_][%w_]*$")
             and not KW[BaseName]
-
         if not CandidateIsUsable or GenericCandidates[BaseName] then
             BaseName = "Object"
         end
-
         BaseName = tostring(BaseName):gsub("[^%w_]", "")
         if BaseName == "" or KW[BaseName] then
             BaseName = "Object"
         end
-
         local Result = BaseName
         local Suffix = 2
         while UsedNames[Result] or KW[Result] do
             Result = BaseName .. tostring(Suffix)
             Suffix += 1
         end
-
         UsedNames[Result] = true
         return Result
     end
-
     for TokenIndex, Token in ipairs(Tokens) do
-        if Token.type == "name" and isAuto(Token.value) then
+        if Token.type == "name" and isAuto(Token.value)
+            and not (UseDecompilerStyle and Token.value:match("^[vf]%d+$")) then
             local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
             local NextIndex, Following = NextSignificant(TokenIndex)
             local IsMember = Previous and (Previous.value == "." or Previous.value == ":")
