@@ -18597,7 +18597,8 @@ local function InferSemanticExpressionName(Tokens, StartIndex)
                     end
                 elseif (Method == "WaitForChild" or Method == "FindFirstChild" or Method == "FindFirstChildOfClass" or Method == "FindFirstChildWhichIsA")
                     and OpenToken and OpenToken.value == "(" and ArgumentToken and ArgumentToken.type == "string" then
-                    local ChildName = CleanName(strlit(ArgumentToken))
+                    local ChildLiteral = tostring(strlit(ArgumentToken) or "")
+                    local ChildName = ChildLiteral:match("^[%a_][%w_]*$") and ChildLiteral or CleanName(ChildLiteral)
                     if ChildName and #ChildName <= 48 then
                         BestName = ChildName
                         BestScore = 100
@@ -19397,9 +19398,9 @@ local function SplitGeneratedRegisterLifetimes(Source)
     end
 
     for TokenIndex, Token in ipairs(Tokens) do
-        if Token.type == "name" and TopLevel[TokenIndex] and isAuto(Token.value) then
+        if Token.type == "name" and TopLevel[TokenIndex] then
             local LocalRecord = LocalRecords[Token.value]
-            if LocalRecord and not LocalRecord.HasInitializer and TokenIndex > LocalRecord.NameIndex then
+            if LocalRecord and TokenIndex > LocalRecord.NameIndex then
                 local PreviousRaw = Tokens[TokenIndex - 1]
                 local PreviousIndex, Previous = PreviousSignificant(TokenIndex)
                 local EqualIndex, EqualToken = NextSignificant(TokenIndex)
@@ -19458,11 +19459,15 @@ local function SplitGeneratedRegisterLifetimes(Source)
                     end
                 end
                 if #References > 0 then
-                    SplitIndex += 1
-                    local TemporaryName = "Value" .. tostring(SplitIndex)
+                    local TemporaryName = tostring(Assignment.SuggestedName):gsub("[^%w_]", ""):gsub("^_+", "")
+                    if TemporaryName == "" or TemporaryName:match("^%d") then
+                        continue
+                    end
+                    local BaseName = TemporaryName
+                    local Suffix = 2
                     while UsedNames[TemporaryName] do
-                        SplitIndex += 1
-                        TemporaryName = "Value" .. tostring(SplitIndex)
+                        TemporaryName = BaseName .. tostring(Suffix)
+                        Suffix += 1
                     end
                     UsedNames[TemporaryName] = true
                     Replacements[#Replacements + 1] = {
@@ -19539,7 +19544,7 @@ local function SplitReassignedLocalAliases(Source)
             local PreviousIndex, Previous = PreviousSignificant(AssignmentNameIndex)
             local EqualIndex, EqualToken = NextSignificant(AssignmentNameIndex)
 
-            if isAuto(AssignmentNameToken.value) and LocalRecord and LocalRecord.HasInitializer and AssignmentNameIndex > LocalRecord.NameIndex
+            if LocalRecord and LocalRecord.HasInitializer and AssignmentNameIndex > LocalRecord.NameIndex
                 and PreviousRaw and PreviousRaw.type == "ws" and PreviousRaw.value:find("\n", 1, true)
                 and not (Previous and (Previous.value == "." or Previous.value == ":"))
                 and EqualToken and EqualToken.value == "=" then
