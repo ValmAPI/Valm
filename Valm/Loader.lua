@@ -21111,6 +21111,30 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                     AddHint("Callback", 8)
                 end
 
+                if Following and (Following.value == "==" or Following.value == "~=") then
+                    local ComparedIndex, ComparedToken = nx(t, NextIndex)
+                    if ComparedToken and ComparedToken.type == "string" and strlit(ComparedToken) == "Instance" then
+                        AddHint("TargetType", 84)
+                    elseif ComparedToken and (ComparedToken.value == "true" or ComparedToken.value == "false") then
+                        AddHint("WasSuccessful", 58)
+                    end
+                end
+
+                if Previous and Previous.value == "(" then
+                    local NotIndex, NotToken = Prev(PrevIndex)
+                    if NotToken and NotToken.value == "not" then
+                        local HasTeleportOperation = false
+                        for Probe = math.max(1, Index - 180), math.min(#t, Index + 300) do
+                            if t[Probe].type == "name" and (t[Probe].value == "PivotTo" or t[Probe].value == "HumanoidRootPart") then
+                                HasTeleportOperation = true
+                            end
+                        end
+                        AddHint(HasTeleportOperation and "TeleportSucceeded" or "WasSuccessful", HasTeleportOperation and 88 or 58)
+                    end
+                elseif Previous and Previous.value == "not" then
+                    AddHint("WasSuccessful", 58)
+                end
+
                 local MultiAssignmentHint = GetMultipleAssignmentHint(Index, OriginalName)
                 AddHint(MultiAssignmentHint, 99)
 
