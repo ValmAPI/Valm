@@ -2106,7 +2106,7 @@ local function main()
 		end;
 	};
 
-	Console.Init = function()
+	ConsoleApp.Init = function()
 		-- StarterGui.ScreenGui.ConsoleHandler
 
 		local CtrlScroll = false
@@ -10553,7 +10553,7 @@ local function main()
 				pcall(function()
 					if Elements.Main then
 						Elements.Main.BackgroundColor3 = Palette.Outline1 or theme.RailColor
-						local WindowFrameTransparency = Style.WindowFrameTransparency
+						local WindowFrameTransparency = type(ThemeStyle) == "table" and ThemeStyle.WindowFrameTransparency or nil
 						if WindowFrameTransparency == nil then WindowFrameTransparency = 0 end
 						Elements.Main.BackgroundTransparency = WindowFrameTransparency
 					end
@@ -17435,14 +17435,106 @@ local AUTO = {
     "^success$"
 }
 
+local function GetBeautifyValueSettings()
+    return type(Settings) == "table" and type(Settings.BeautifyLocal) == "table" and Settings.BeautifyLocal or {}
+end
+
+local function MatchGeneratedPrefix(Name, Prefix)
+    local CleanPrefix = tostring(Prefix or ""):lower():gsub("[^%w_]", "")
+    if CleanPrefix == "" then
+        return false
+    end
+    if Name == CleanPrefix then
+        return true
+    end
+    local Remainder = Name:sub(#CleanPrefix + 1)
+    return Remainder:match("^_?%d+$") ~= nil
+end
+
+local function GetGeneratedValueKind(Value)
+    local Name = tostring(Value or ""):lower()
+    local ValueSettings = GetBeautifyValueSettings()
+
+    if MatchGeneratedPrefix(Name, ValueSettings.CallbackValuePrefix or "CV")
+        or Name:match("^callbackvalue_?%d*$")
+        or Name:match("^callback_?%d*$")
+        or Name:match("^cv_?%d*$")
+        or Name:match("^cb_?%d*$")
+        or Name:match("^function_?%d*$")
+        or Name:match("^fn_?%d*$") then
+        return "CallbackValue"
+    end
+
+    if MatchGeneratedPrefix(Name, ValueSettings.RecoveredValuePrefix or "RV")
+        or Name:match("^recoveredvalue_?%d*$")
+        or Name:match("^recovered_?%d*$")
+        or Name:match("^rv_?%d*$")
+        or Name:match("^unknown_?%d*$")
+        or Name:match("^value_?%d*$")
+        or Name:match("^v_?%d+$") then
+        return "RecoveredValue"
+    end
+
+    if MatchGeneratedPrefix(Name, ValueSettings.LocalValuePrefix or "LV")
+        or Name:match("^localvalue_?%d*$")
+        or Name:match("^local_?%d*$")
+        or Name:match("^lv_?%d*$")
+        or Name:match("^l_?%d+$") then
+        return "LocalValue"
+    end
+
+    for _, Pattern in ipairs(AUTO) do
+        if Name:match(Pattern) then
+            return "LocalValue"
+        end
+    end
+
+    return nil
+end
+
+local function BuildGeneratedValueName(ValueKind, NameIndex, ValueSettings)
+    ValueSettings = type(ValueSettings) == "table" and ValueSettings or GetBeautifyValueSettings()
+
+    local PrefixSettings = {
+        LocalValue = {Key = "LocalValuePrefix", Default = "LV"},
+        CallbackValue = {Key = "CallbackValuePrefix", Default = "CV"},
+        RecoveredValue = {Key = "RecoveredValuePrefix", Default = "RV"}
+    }
+    local PrefixSetting = PrefixSettings[ValueKind] or PrefixSettings.LocalValue
+    local Prefix = tostring(ValueSettings[PrefixSetting.Key] or PrefixSetting.Default)
+    Prefix = Prefix:gsub("[^%w_]", "")
+    if not Prefix:match("^[%a_][%w_]*$") then
+        Prefix = PrefixSetting.Default
+    end
+
+    local Number = math.max(1, math.floor(tonumber(NameIndex) or 1))
+    local NumberFormat = tostring(ValueSettings.ValueNumberFormat or "Prefix1")
+    local NumberText = tostring(Number)
+    local Separator = ""
+
+    if NumberFormat == "Prefix_1" or NumberFormat == "Prefix_01" or NumberFormat == "Prefix_001" then
+        Separator = "_"
+    end
+    if NumberFormat == "Prefix01" or NumberFormat == "Prefix_01" then
+        NumberText = string.format("%02d", Number)
+    elseif NumberFormat == "Prefix001" or NumberFormat == "Prefix_001" then
+        NumberText = string.format("%03d", Number)
+    end
+
+    return Prefix .. Separator .. NumberText
+end
+
 local function isAuto(n)
-	local Name = string.lower(n)
-	for _, Pattern in ipairs(AUTO) do
-		if Name:match(Pattern) then
-			return true
-		end
-	end
-	return false
+    local Name = tostring(n or ""):lower()
+    if GetGeneratedValueKind(Name) then
+        return true
+    end
+    for _, Pattern in ipairs(AUTO) do
+        if Name:match(Pattern) then
+            return true
+        end
+    end
+    return false
 end
 
 local function Tokenize(Source)
@@ -18409,6 +18501,61 @@ local function InferSemanticExpressionName(Tokens, StartIndex)
     end
 
     local FirstToken = Tokens[StartIndex]
+    if FirstToken and FirstToken.type == "name" and FirstToken.value == "require" then
+        local OpenIndex, OpenToken = nx(Tokens, StartIndex)
+        if OpenToken and OpenToken.value == "(" then
+            local Depth = 1
+            local Candidate
+            for Index = OpenIndex + 1, #Tokens do
+                local Current = Tokens[Index]
+                if Current.value == "(" then
+                    Depth += 1
+                elseif Current.value == ")" then
+                    Depth -= 1
+                    if Depth == 0 then
+                        break
+                    end
+                elseif Depth > 0 and Current.type == "name" then
+                    local PreviousIndex = Index - 1
+                    while PreviousIndex > OpenIndex and (Tokens[PreviousIndex].type == "ws" or Tokens[PreviousIndex].type == "comment") do
+                        PreviousIndex -= 1
+                    end
+                    local Previous = Tokens[PreviousIndex]
+                    if Previous and (Previous.value == "." or Previous.value == ":") then
+                        if Current.value ~= "WaitForChild" and Current.value ~= "FindFirstChild"
+                            and Current.value ~= "FindFirstChildOfClass" and Current.value ~= "FindFirstChildWhichIsA"
+                            and Current.value ~= "GetService" then
+                            Candidate = CleanName(Current.value)
+                        end
+                    elseif Index == OpenIndex + 1 then
+                        Candidate = CleanName(Current.value)
+                    end
+                elseif Depth > 0 and Current.type == "string" then
+                    local PreviousIndex = Index - 1
+                    while PreviousIndex > OpenIndex and (Tokens[PreviousIndex].type == "ws" or Tokens[PreviousIndex].type == "comment") do
+                        PreviousIndex -= 1
+                    end
+                    local Previous = Tokens[PreviousIndex]
+                    local BeforePreviousIndex = PreviousIndex - 1
+                    while BeforePreviousIndex > OpenIndex and (Tokens[BeforePreviousIndex].type == "ws" or Tokens[BeforePreviousIndex].type == "comment") do
+                        BeforePreviousIndex -= 1
+                    end
+                    local BeforePrevious = Tokens[BeforePreviousIndex]
+                    if Index == OpenIndex + 1
+                        or (Previous and Previous.value == "(" and BeforePrevious and BeforePrevious.type == "name"
+                            and (BeforePrevious.value == "WaitForChild" or BeforePrevious.value == "FindFirstChild"
+                                or BeforePrevious.value == "FindFirstChildOfClass" or BeforePrevious.value == "FindFirstChildWhichIsA"
+                                or BeforePrevious.value == "GetService")) then
+                        local Literal = tostring(strlit(Current) or "")
+                        local Leaf = Literal:match("([^%./]+)$") or Literal
+                        Candidate = CleanName(Leaf)
+                    end
+                end
+            end
+            return Candidate or "Module"
+        end
+    end
+
     if FirstToken and (FirstToken.value == "pcall" or FirstToken.value == "xpcall") then
         return "Pcall"
     end
@@ -20218,11 +20365,12 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers)
 		local Styled = ApplyVarStyle(Value)
 		return Styled:sub(1, 1):lower() .. Styled:sub(2)
 	end
-	local function BuildUnknownName(SemanticName, NameIndex)
+	local function BuildUnknownName(SemanticName, NameIndex, OriginalName)
 		local CleanSemantic = tostring(SemanticName or "")
 		CleanSemantic = CleanSemantic:gsub("[^%w_]", ""):gsub("^_+", "")
 		CleanSemantic = CleanSemantic:gsub("^([a-z])", string.upper)
 		local IsFunctionLike = CleanSemantic:find("Function", 1, true) ~= nil or CleanSemantic == "Callback"
+		local ValueKind = IsFunctionLike and "CallbackValue" or GetGeneratedValueKind(OriginalName) or "LocalValue"
 		local GenericNames = {
 			Variable = true, Callback = true, Function = true, Value = true, Text = true, Number = true,
 			Boolean = true, Table = true, DataTable = true, Instance = true, Script = true, Local = true,
@@ -20239,6 +20387,9 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers)
 		local HasSemanticName = StyledSemantic ~= nil
 		if HasSemanticName then
 			return StyledSemantic
+		end
+		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
+			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
 		end
 		if UnknownStyleName == "v1 / f1 (Decompiler)" then
 			if IsFunctionLike then
@@ -20930,7 +21081,7 @@ local function Declare(OriginalName, TokenIndex, SuggestedName, ForceRename, Act
         if isAuto(OriginalName) then
             repeat
                 LocalIndex += 1
-                NewName = BuildUnknownName(BestName, LocalIndex)
+                NewName = BuildUnknownName(BestName, LocalIndex, OriginalName)
                 local CollisionIndex = 2
                 local BaseName = NewName
                 while used(NewName) or NewName == OriginalName do
@@ -21852,6 +22003,9 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
         if not RightToken then
             return nil
         end
+        if RightToken.value == "require" then
+            return InferSemanticExpressionName(Tokens, RightIndex)
+        end
         if RightToken.value == "game" then
             local SeparatorIndex, SeparatorToken = NextSignificant(RightIndex)
             local MethodIndex, MethodToken = NextSignificant(SeparatorIndex)
@@ -21888,22 +22042,34 @@ local function ApplyValmGeneratedIdentifierFallback(Source)
 
     local function BuildFallbackName(OriginalName, Candidate)
         local BaseName = Candidate
-        if type(BaseName) ~= "string" or not BaseName:match("^[%a_][%w_]*$") or KW[BaseName] then
-            local LowerName = tostring(OriginalName):lower()
-            local Digits = tostring(OriginalName):match("(%d+)$")
-            if LowerName:match("^callback%d*$") then
-                BaseName = "CallbackValue"
-            elseif LowerName:match("^arg_?%d+$") or LowerName:match("^param_?%d+$") then
-                BaseName = "ParameterValue" .. tostring(Digits or "")
-            elseif LowerName:match("^v_?%d+$") or LowerName:match("^value%d+$") then
-                BaseName = "RV" .. tostring(Digits or "")
+        local GenericCandidates = {
+            Variable = true, Callback = true, Function = true, Value = true, Number = true,
+            Text = true, Boolean = true, Result = true, Success = true, Module = true
+        }
+        local CandidateIsUsable = type(BaseName) == "string" and BaseName:match("^[%a_][%w_]*$") and not KW[BaseName]
+        local NeedsGenericName = not CandidateIsUsable or GenericCandidates[BaseName]
+        local ValueSettings = GetBeautifyValueSettings()
+        if NeedsGenericName then
+            if ValueSettings.ValueNamingMode ~= "Legacy Renaming" then
+                local ValueKind = GetGeneratedValueKind(OriginalName) or "LocalValue"
+                BaseName = BuildGeneratedValueName(ValueKind, ReplacementIndex, ValueSettings)
             else
-                BaseName = "LV" .. tostring(Digits or (ReplacementIndex + 1))
+                local LowerName = tostring(OriginalName):lower()
+                local Digits = tostring(OriginalName):match("(%d+)$")
+                if LowerName:match("^callback%d*$") or LowerName:match("^callbackvalue_?%d*$") then
+                    BaseName = "CallbackValue" .. tostring(Digits or (ReplacementIndex + 1))
+                elseif LowerName:match("^arg_?%d+$") or LowerName:match("^param_?%d+$") then
+                    BaseName = "ParameterValue" .. tostring(Digits or "")
+                elseif LowerName:match("^v_?%d+$") or LowerName:match("^value%d+$") or LowerName:match("^recoveredvalue_?%d*$") then
+                    BaseName = "RecoveredValue" .. tostring(Digits or (ReplacementIndex + 1))
+                else
+                    BaseName = "LocalValue" .. tostring(Digits or (ReplacementIndex + 1))
+                end
             end
         end
-        BaseName = BaseName:gsub("[^%w_]", "")
+        BaseName = tostring(BaseName or ""):gsub("[^%w_]", "")
         if BaseName == "" or KW[BaseName] then
-            BaseName = "RV" .. tostring(ReplacementIndex + 1)
+            BaseName = BuildGeneratedValueName("RecoveredValue", ReplacementIndex, ValueSettings)
         end
         local Result = BaseName
         local Suffix = 2
@@ -25847,6 +26013,53 @@ local function main()
 			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
 		end)
 
+		local ValueNamingModes = {"Custom Prefixes", "Legacy Renaming"}
+		local SavedValueNamingMode = tostring(Settings.BeautifyLocal.ValueNamingMode or "Custom Prefixes")
+		if not table.find(ValueNamingModes, SavedValueNamingMode) then
+			SavedValueNamingMode = "Custom Prefixes"
+			Settings.BeautifyLocal.ValueNamingMode = SavedValueNamingMode
+		end
+		local ValueNamingModeMenu = AddDropdown("Value Naming Mode", ValueNamingModes, SavedValueNamingMode, false, 170)
+		ValueNamingModeMenu.OnSelect:Connect(function()
+			local SelectedMode = tostring(ValueNamingModeMenu.Selected or "Custom Prefixes")
+			if not table.find(ValueNamingModes, SelectedMode) then SelectedMode = "Custom Prefixes" end
+			Settings.BeautifyLocal.ValueNamingMode = SelectedMode
+			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
+		end)
+
+		local function AddValuePrefixBox(Label, SettingKey, DefaultPrefix)
+			local SavedPrefix = tostring(Settings.BeautifyLocal[SettingKey] or DefaultPrefix)
+			local PrefixBox = AddTextbox(Label, SavedPrefix, 90)
+			PrefixBox.FocusLost:Connect(function()
+				local CleanPrefix = tostring(PrefixBox.Text or ""):gsub("%s+", ""):gsub("[^%w_]", "")
+				if #CleanPrefix > 16 then CleanPrefix = CleanPrefix:sub(1, 16) end
+				if not CleanPrefix:match("^[%a_][%w_]*$") then CleanPrefix = DefaultPrefix end
+				Settings.BeautifyLocal[SettingKey] = CleanPrefix
+				PrefixBox.Text = CleanPrefix
+				if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
+			end)
+		end
+
+		AddValuePrefixBox("Local Value Prefix", "LocalValuePrefix", "LV")
+		AddValuePrefixBox("Callback Value Prefix", "CallbackValuePrefix", "CV")
+		AddValuePrefixBox("Recovered Value Prefix", "RecoveredValuePrefix", "RV")
+
+		local ValueNumberFormats = {"Prefix1", "Prefix_1", "Prefix01", "Prefix_01", "Prefix001", "Prefix_001"}
+		local SavedValueNumberFormat = tostring(Settings.BeautifyLocal.ValueNumberFormat or "Prefix1")
+		if not table.find(ValueNumberFormats, SavedValueNumberFormat) then
+			SavedValueNumberFormat = "Prefix1"
+			Settings.BeautifyLocal.ValueNumberFormat = SavedValueNumberFormat
+		end
+		local ValueNumberFormatMenu = AddDropdown("Value Number Format", ValueNumberFormats, SavedValueNumberFormat, false, 165)
+		ValueNumberFormatMenu.OnSelect:Connect(function()
+			local SelectedFormat = tostring(ValueNumberFormatMenu.Selected or "Prefix1")
+			if not table.find(ValueNumberFormats, SelectedFormat) then SelectedFormat = "Prefix1" end
+			Settings.BeautifyLocal.ValueNumberFormat = SelectedFormat
+			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
+		end)
+		AddText("Prefix examples: LocalValue, Local, LV, Temp, V; CallbackValue, Callback, CV, CB, Fn; RecoveredValue, Recovered, RV, Unknown, U.")
+		AddText("Use Custom Prefixes to apply the three category prefixes. Change the number format for LV1, LV_1, LV01, LV_01, LV001 or LV_001 styles.")
+
 		local RenameStyles = {
 			"L_NumberValues",
 			"LocalNumberValues",
@@ -25873,8 +26086,8 @@ local function main()
 			Settings.BeautifyLocal.UnknownRenamingStyle = SelectedStyle
 			if type(Main.SaveCurrentSettings) == "function" then pcall(Main.SaveCurrentSettings) end
 		end)
-		AddText("Semantic names inferred from service calls, identifier-like string values, properties and usage take priority. Unknown Renaming is only used when no useful name can be inferred.")
-		AddText("L_NumberValues uses L_1, L_2, L_3...; LocalNumberValues uses Local_1, Local_2, Local_3...; v1/f1 is the fallback for unresolved values and functions.")
+		AddText("Semantic names inferred from service calls, require module paths, identifier-like strings, properties and usage take priority. Legacy Unknown Renaming remains available in Legacy Renaming mode.")
+		AddText("CallbackValue1-style names map to the Callback prefix; recovered placeholders map to Recovered; other generated locals map to Local. Prefixes and numeric formatting are customizable.")
 
 		AddSeperator("Dex Helper")
 		Settings.DexHelper = type(Settings.DexHelper) == "table" and Settings.DexHelper or {}
@@ -26821,6 +27034,16 @@ DefaultSettings = (function()
 			AIKeys = {};
 			AIModels = {};
 			AIModel = "openai/gpt-oss-120b";
+		},
+		BeautifyLocal = {
+			_Recurse = true,
+			VariableNameStyle = "Pascal Case",
+			UnknownRenamingStyle = "L_NumberValues",
+			ValueNamingMode = "Custom Prefixes",
+			LocalValuePrefix = "LV",
+			CallbackValuePrefix = "CV",
+			RecoveredValuePrefix = "RV",
+			ValueNumberFormat = "Prefix1"
 		},
 		DexHelper = {
 			_Recurse = true,
