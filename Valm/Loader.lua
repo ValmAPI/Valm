@@ -17415,6 +17415,12 @@ local AUTO = {
     "^r%d+$",
     "^v%d+$",
     "^f%d+$",
+    "^x%d*$",
+    "^y%d*$",
+    "^z%d*$",
+    "^x_?%d+$",
+    "^y_?%d+$",
+    "^z_?%d+$",
     "^somevar%d*$",
     "^anothervar%d*$",
     "^anotherstring%d*$",
@@ -18081,8 +18087,8 @@ local function Infer(Tokens, StartIndex)
         GetMouse = "Mouse",
         GetPropertyChangedSignal = "PropertyChangedSignal",
         GetAttributeChangedSignal = "AttributeChangedSignal",
-        GetPivot = "Pivot",
-        GetBoundingBox = "BoundingBox",
+        GetPivot = "ModelPivot",
+        GetBoundingBox = "BoundingBoxCFrame",
         GetFullName = "FullName",
         GetDebugId = "DebugId",
         Raycast = "RaycastResult",
@@ -18188,23 +18194,19 @@ local function Infer(Tokens, StartIndex)
                 return LiteralName
             end
         end
-        return "Text"
+        return nil
     end
 
     if FirstToken.type == "num" then
-        return "Number"
+        return nil
     end
 
-    if FirstToken.value == "true" or FirstToken.value == "false" then
-        return "Boolean"
-    end
-
-    if FirstToken.value == "nil" then
-        return "Value"
+    if FirstToken.value == "true" or FirstToken.value == "false" or FirstToken.value == "nil" then
+        return nil
     end
 
     if FirstToken.value == "function" then
-        return "Callback"
+        return nil
     end
 
     if FirstToken.value == "script" then
@@ -18406,13 +18408,8 @@ local function Infer(Tokens, StartIndex)
 
     local BuiltinHints = {
         require = "Module",
-        tonumber = "Number",
-        tostring = "Text",
-        typeof = "ValueType",
-        type = "ValueType",
         tick = "Timestamp",
-        time = "Timestamp",
-        wait = "WaitResult"
+        time = "Timestamp"
     }
 
     if FirstToken.type == "name" and BuiltinHints[FirstToken.value] then
@@ -18473,7 +18470,7 @@ local function Infer(Tokens, StartIndex)
             end
         end
 
-        return "DataTable"
+        return nil
     end
 
     if FirstToken.value == "game" then
@@ -19252,6 +19249,24 @@ local function InferLocalFunctionName(Tokens, FunctionIndex, AssignedName)
         and BodyText:find("magnitude", 1, true)
         and BodyText:find("humanoidrootpart", 1, true) then
         return "FindNearestPlayer", FunctionEnd
+    elseif BodyText:find("getpartboundsinbox", 1, true)
+        and BodyText:find("getboundingbox", 1, true)
+        and (BodyText:find("clear space", 1, true) or BodyText:find("overlapparams", 1, true)) then
+        return "FindClearPosition", FunctionEnd
+    elseif BodyText:find("scaleto", 1, true) and BodyText:find("getboundingbox", 1, true) then
+        return "FitModelToBounds", FunctionEnd
+    elseif BodyText:match("[%w_]+%s*:%s*destroy") then
+        local DestroyedName = BodyText:match("([%w_]+)%s*:%s*destroy")
+        if DestroyedName then
+            local Words = {}
+            for Word in DestroyedName:gmatch("[%a%d]+") do
+                Words[#Words + 1] = Word:sub(1, 1):upper() .. Word:sub(2):lower()
+            end
+            if #Words > 0 then
+                return "Destroy" .. table.concat(Words), FunctionEnd
+            end
+        end
+        return "DestroyObject", FunctionEnd
     elseif BodyText:find("healthpotion", 1, true) and BodyText:find("invokeserver", 1, true) then
         return "PurchaseHealthPotion", FunctionEnd
     elseif BodyText:find("basiccrate", 1, true) and BodyText:find("invokeserver", 1, true) then
@@ -20392,7 +20407,7 @@ local function BeautifySource(Source, ForceGeneratedIdentifiers, PreserveUnknown
 			return StyledSemantic
 		end
 		if PreserveUnknownIdentifiers == true then
-			return "L_" .. tostring(NameIndex)
+			return OriginalName
 		end
 		if BeautifySettings.ValueNamingMode ~= "Legacy Renaming" then
 			return BuildGeneratedValueName(ValueKind, NameIndex, BeautifySettings)
@@ -20585,6 +20600,9 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
         GetPlayerFromUserId = "Players",
         GetMouse = "Mouse",
         GetPivot = "Model",
+        GetBoundingBox = "Model",
+        GetScale = "Model",
+        ScaleTo = "Model",
         PivotTo = "Model",
         TakeDamage = "Humanoid",
         FireServer = "RemoteEvent",
@@ -20685,6 +20703,41 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
             Index -= 1
         end
         return Index, t[Index]
+    end
+
+    local function GetArgumentContext(Index)
+        local Depth = 0
+        local SearchStart = math.max(1, Index - 96)
+        for Cursor = Index - 1, SearchStart, -1 do
+            local Value = t[Cursor].value
+            if Value == ")" then
+                Depth += 1
+            elseif Value == "(" then
+                if Depth == 0 then
+                    local MethodIndex, MethodToken = Prev(Cursor)
+                    local SeparatorIndex, SeparatorToken = Prev(MethodIndex)
+                    local OwnerIndex, OwnerToken = Prev(SeparatorIndex)
+                    if MethodToken and MethodToken.type == "name" then
+                        local ArgumentNumber = 1
+                        local NestedDepth = 0
+                        for Probe = Cursor + 1, Index - 1 do
+                            local ProbeValue = t[Probe].value
+                            if ProbeValue == "(" or ProbeValue == "{" or ProbeValue == "[" then
+                                NestedDepth += 1
+                            elseif ProbeValue == ")" or ProbeValue == "}" or ProbeValue == "]" then
+                                NestedDepth = math.max(0, NestedDepth - 1)
+                            elseif ProbeValue == "," and NestedDepth == 0 then
+                                ArgumentNumber += 1
+                            end
+                        end
+                        return OwnerToken and OwnerToken.type == "name" and OwnerToken.value or nil, MethodToken.value, ArgumentNumber
+                    end
+                    return nil
+                end
+                Depth -= 1
+            end
+        end
+        return nil
     end
 
     local function ReadClass(Value)
@@ -20819,6 +20872,36 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                     end
                 elseif Following and Following.value == "(" then
                     AddHint("Callback", 8)
+                end
+
+                local CallOwner, CallMethod, CallArgument = GetArgumentContext(Index)
+                if CallMethod == "new" and CallOwner == "Vector3" then
+                    local ComponentNames = {"XCoordinate", "YCoordinate", "ZCoordinate"}
+                    AddHint(ComponentNames[CallArgument], 94)
+                elseif CallMethod == "new" and CallOwner == "Vector2" then
+                    local ComponentNames = {"XCoordinate", "YCoordinate"}
+                    AddHint(ComponentNames[CallArgument], 94)
+                elseif CallMethod == "new" and CallOwner == "CFrame" then
+                    local ComponentNames = {"XCoordinate", "YCoordinate", "ZCoordinate"}
+                    AddHint(ComponentNames[CallArgument], 90)
+                elseif CallMethod == "new" and CallOwner == "UDim2" then
+                    local ComponentNames = {"XScale", "XOffset", "YScale", "YOffset"}
+                    AddHint(ComponentNames[CallArgument], 90)
+                elseif CallMethod == "GetPartBoundsInBox" then
+                    local ArgumentNames = {"RegionCenter", "RegionSize", "OverlapParameters"}
+                    AddHint(ArgumentNames[CallArgument], 94)
+                elseif CallMethod == "GetPartBoundsInRadius" then
+                    local ArgumentNames = {"RegionCenter", "Radius", "OverlapParameters"}
+                    AddHint(ArgumentNames[CallArgument], 94)
+                elseif CallMethod == "Raycast" then
+                    local ArgumentNames = {"RayOrigin", "RayDirection", "RaycastParameters"}
+                    AddHint(ArgumentNames[CallArgument], 94)
+                elseif CallMethod == "ScaleTo" and CallArgument == 1 then
+                    AddHint("ScaleFactor", 96)
+                elseif CallMethod == "PivotTo" and CallArgument == 1 then
+                    AddHint("TargetPivot", 96)
+                elseif (CallMethod == "FindFirstChild" or CallMethod == "WaitForChild") and CallArgument == 1 then
+                    AddHint("ChildName", 92)
                 end
 
                 if Previous and Previous.value == "(" then
@@ -21341,6 +21424,22 @@ end
         local SuggestedNames = {}
 
         if RightIndex and not IsPcall then
+            local ExpressionEnd = FindSimpleStatementEnd(t, RightIndex) - 1
+            local MultiReturnMethod
+            for SearchIndex = RightIndex, math.min(ExpressionEnd, RightIndex + 180) do
+                local SearchToken = t[SearchIndex]
+                if SearchToken.type == "name" and SearchToken.value == "GetBoundingBox" then
+                    local OpenIndex, OpenToken = nx(t, SearchIndex)
+                    if OpenToken and OpenToken.value == "(" then
+                        MultiReturnMethod = SearchToken.value
+                        break
+                    end
+                end
+            end
+            if MultiReturnMethod == "GetBoundingBox" and #Declarations >= 2 then
+                SuggestedNames[1] = "BoundingBoxCFrame"
+                SuggestedNames[2] = "BoundingBoxSize"
+            end
             local ExpressionStart = RightIndex
             for DeclarationIndex = 1, #Declarations do
                 while ExpressionStart <= #t and (t[ExpressionStart].type == "ws" or t[ExpressionStart].type == "comment") do
@@ -21351,10 +21450,12 @@ end
                 end
                 local CurrentDeclaration = Declarations[DeclarationIndex]
                 local ExpressionToken = t[ExpressionStart]
-                if ExpressionToken and ExpressionToken.type == "kw" and ExpressionToken.value == "function" then
-                    SuggestedNames[DeclarationIndex] = InferLocalFunctionName(t, ExpressionStart, CurrentDeclaration and CurrentDeclaration.Name)
-                else
-                    SuggestedNames[DeclarationIndex] = InferSemanticExpressionName(t, ExpressionStart) or Infer(t, ExpressionStart)
+                if not SuggestedNames[DeclarationIndex] then
+                    if ExpressionToken and ExpressionToken.type == "kw" and ExpressionToken.value == "function" then
+                        SuggestedNames[DeclarationIndex] = InferLocalFunctionName(t, ExpressionStart, CurrentDeclaration and CurrentDeclaration.Name)
+                    else
+                        SuggestedNames[DeclarationIndex] = InferSemanticExpressionName(t, ExpressionStart) or Infer(t, ExpressionStart)
+                    end
                 end
                 local BoundaryIndex, BoundaryValue = IsTopBoundary(ExpressionStart, { [","] = true, [";"] = true })
                 if BoundaryValue == "," then
