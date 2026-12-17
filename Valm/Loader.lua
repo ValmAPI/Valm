@@ -17445,92 +17445,28 @@ local function GetBeautifyValueSettings()
     return type(Settings) == "table" and type(Settings.BeautifyLocal) == "table" and Settings.BeautifyLocal or {}
 end
 
-local function MatchGeneratedPrefix(Name, Prefix)
-    local CleanPrefix = tostring(Prefix or ""):lower():gsub("[^%w_]", "")
-    if CleanPrefix == "" then
-        return false
-    end
-    if Name == CleanPrefix then
-        return true
-    end
-    if Name:sub(1, #CleanPrefix) ~= CleanPrefix then
-        return false
-    end
-    local Remainder = Name:sub(#CleanPrefix + 1)
-    return Remainder:match("^_?%d+$") ~= nil
-end
-
 local function GetGeneratedValueKind(Value)
     local Name = tostring(Value or ""):lower()
-    local ValueSettings = GetBeautifyValueSettings()
-
-    if MatchGeneratedPrefix(Name, ValueSettings.CallbackValuePrefix or "CV")
-        or Name:match("^callbackvalue_?%d*$")
-        or Name:match("^callback_?%d*$")
-        or Name:match("^cv_?%d*$")
-        or Name:match("^cb_?%d*$")
-        or Name:match("^function_?%d*$")
-        or Name:match("^fn_?%d*$") then
+    if Name:match("^cv_?%d*$") or Name:match("^callbackvalue_?%d*$")
+        or Name:match("^callback_?%d*$") or Name:match("^cb_?%d*$")
+        or Name:match("^function_?%d*$") or Name:match("^fn_?%d*$") then
         return "CallbackValue"
     end
-
-    if MatchGeneratedPrefix(Name, ValueSettings.RecoveredValuePrefix or "RV")
-        or Name:match("^recoveredvalue_?%d*$")
-        or Name:match("^recovered_?%d*$")
-        or Name:match("^rv_?%d*$")
-        or Name:match("^unknown_?%d*$")
-        or Name:match("^value_?%d*$")
-        or Name:match("^v_?%d+$") then
+    if Name:match("^rv_?%d*$") or Name:match("^recoveredvalue_?%d*$")
+        or Name:match("^recovered_?%d*$") or Name:match("^unknown_?%d*$")
+        or Name:match("^value_?%d*$") or Name:match("^v_?%d+$") then
         return "RecoveredValue"
     end
-
-    if MatchGeneratedPrefix(Name, ValueSettings.LocalValuePrefix or "LV")
-        or Name:match("^localvalue_?%d*$")
-        or Name:match("^local_?%d*$")
-        or Name:match("^lv_?%d*$")
-        or Name:match("^l_?%d+$") then
+    if Name:match("^lv_?%d*$") or Name:match("^localvalue_?%d*$")
+        or Name:match("^local_?%d*$") or Name:match("^l_?%d+$") then
         return "LocalValue"
     end
-
     for _, Pattern in ipairs(AUTO) do
         if Name:match(Pattern) then
             return "LocalValue"
         end
     end
-
     return nil
-end
-
-local function BuildGeneratedValueName(ValueKind, NameIndex, ValueSettings)
-    ValueSettings = type(ValueSettings) == "table" and ValueSettings or GetBeautifyValueSettings()
-
-    local PrefixSettings = {
-        LocalValue = {Key = "LocalValuePrefix", Default = "LV"},
-        CallbackValue = {Key = "CallbackValuePrefix", Default = "CV"},
-        RecoveredValue = {Key = "RecoveredValuePrefix", Default = "RV"}
-    }
-    local PrefixSetting = PrefixSettings[ValueKind] or PrefixSettings.LocalValue
-    local Prefix = tostring(ValueSettings[PrefixSetting.Key] or PrefixSetting.Default)
-    Prefix = Prefix:gsub("[^%w_]", "")
-    if not Prefix:match("^[%a_][%w_]*$") then
-        Prefix = PrefixSetting.Default
-    end
-
-    local Number = math.max(1, math.floor(tonumber(NameIndex) or 1))
-    local NumberFormat = tostring(ValueSettings.ValueNumberFormat or "Prefix1")
-    local NumberText = tostring(Number)
-    local Separator = ""
-
-    if NumberFormat == "Prefix_1" or NumberFormat == "Prefix_01" or NumberFormat == "Prefix_001" then
-        Separator = "_"
-    end
-    if NumberFormat == "Prefix01" or NumberFormat == "Prefix_01" then
-        NumberText = string.format("%02d", Number)
-    elseif NumberFormat == "Prefix001" or NumberFormat == "Prefix_001" then
-        NumberText = string.format("%03d", Number)
-    end
-
-    return Prefix .. Separator .. NumberText
 end
 
 local function isAuto(n)
