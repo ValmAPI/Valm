@@ -20762,6 +20762,89 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
         return nil
     end
 
+    local function GetNamedFunctionParameterRole(FunctionName, ParameterPosition)
+        for FunctionIndex, FunctionToken in ipairs(t) do
+            if FunctionToken.type == "kw" and FunctionToken.value == "function" then
+                local FunctionNameIndex, FunctionNameToken = nx(t, FunctionIndex)
+                if FunctionNameToken and FunctionNameToken.type == "name" and FunctionNameToken.value == FunctionName then
+                    local OpenIndex, OpenToken = nx(t, FunctionNameIndex)
+                    if OpenToken and OpenToken.value == "(" then
+                        local Parameters = {}
+                        local ExpectName = true
+                        local Depth = 0
+                        for ParameterIndex = OpenIndex + 1, #t do
+                            local ParameterToken = t[ParameterIndex]
+                            if ParameterToken.type ~= "ws" and ParameterToken.type ~= "comment" then
+                                if ParameterToken.value == ")" and Depth == 0 then
+                                    break
+                                elseif ParameterToken.value == "(" or ParameterToken.value == "{" or ParameterToken.value == "[" then
+                                    Depth += 1
+                                elseif ParameterToken.value == ")" or ParameterToken.value == "}" or ParameterToken.value == "]" then
+                                    Depth = math.max(0, Depth - 1)
+                                elseif Depth == 0 and ExpectName and ParameterToken.type == "name" then
+                                    Parameters[#Parameters + 1] = {Name = ParameterToken.value, Index = ParameterIndex}
+                                    ExpectName = false
+                                elseif Depth == 0 and ParameterToken.value == "," then
+                                    ExpectName = true
+                                end
+                            end
+                        end
+                        local Parameter = Parameters[ParameterPosition]
+                        if Parameter then
+                            local _, FunctionEnd = InferLocalFunctionName(t, FunctionIndex, FunctionName)
+                            if FunctionEnd then
+                                local RoleScores = {}
+                                for SearchIndex = FunctionIndex + 1, FunctionEnd do
+                                    local Current = t[SearchIndex]
+                                    if Current.type == "name" and Current.value == Parameter.Name then
+                                        local NextIndex, Following = nx(t, SearchIndex)
+                                        if Following and (Following.value == "." or Following.value == ":") then
+                                            local MemberIndex, Member = nx(t, NextIndex)
+                                            if Member and Member.type == "name" then
+                                                if Member.value == "IsA" then
+                                                    local MethodOpenIndex, MethodOpen = nx(t, MemberIndex)
+                                                    local ClassIndex, ClassToken = nx(t, MethodOpenIndex)
+                                                    if MethodOpen and MethodOpen.value == "(" and ClassToken and ClassToken.type == "string"
+                                                        and strlit(ClassToken) == "BasePart" then
+                                                        RoleScores.TargetPart = (RoleScores.TargetPart or 0) + 100
+                                                    end
+                                                elseif Member.value == "WaitForChild" then
+                                                    local MethodOpenIndex, MethodOpen = nx(t, MemberIndex)
+                                                    local ChildIndex, ChildToken = nx(t, MethodOpenIndex)
+                                                    if MethodOpen and MethodOpen.value == "(" and ChildToken and ChildToken.type == "string"
+                                                        and strlit(ChildToken) == "HumanoidRootPart" then
+                                                        RoleScores.Character = (RoleScores.Character or 0) + 100
+                                                    end
+                                                elseif Member.value == "PivotTo" then
+                                                    RoleScores.Character = (RoleScores.Character or 0) + 80
+                                                elseif Member.value == "TeamColor" or Member.value == "DisplayName"
+                                                    or Member.value == "UserId" or Member.value == "Character" then
+                                                    RoleScores.Player = (RoleScores.Player or 0) + 80
+                                                elseif Member.value == "Position" then
+                                                    RoleScores.TargetPart = (RoleScores.TargetPart or 0) + 50
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                                local BestRole
+                                local BestScore = 0
+                                for Role, Score in pairs(RoleScores) do
+                                    if Score > BestScore then
+                                        BestRole = Role
+                                        BestScore = Score
+                                    end
+                                end
+                                return BestRole
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
     local function GetMultipleAssignmentHint(Index, OriginalName)
         local SearchStart = math.max(1, Index - 96)
         local StatementStart = SearchStart
@@ -21032,6 +21115,9 @@ local function InferUsage(OriginalName, TokenIndex, SuggestedName)
                 AddHint(MultiAssignmentHint, 99)
 
                 local CallOwner, CallMethod, CallArgument = GetArgumentContext(Index)
+                if CallMethod and CallArgument then
+                    AddHint(GetNamedFunctionParameterRole(CallMethod, CallArgument), 92)
+                end
                 if CallMethod == "new" and CallOwner == "Vector3" then
                     local ComponentNames = {"XCoordinate", "YCoordinate", "ZCoordinate"}
                     AddHint(ComponentNames[CallArgument], 94)
